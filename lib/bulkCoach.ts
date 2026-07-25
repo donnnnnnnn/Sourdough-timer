@@ -41,10 +41,25 @@ export interface FoldLatenessAdvice {
   body: string;
 }
 
+/**
+ * A stored-°F temperature as a bare number string in the display unit.
+ *
+ * °C carries a half-degree, and that's deliberate. Temperatures are stored in
+ * °F and the Dial's detents are 1°F — which is 0.56°C. Rounding those to whole
+ * °C meant 14 of the dial's 32 steps displayed no change at all: the baker
+ * feels a haptic tick, sees the same number, and concludes the control is
+ * broken. Half-degrees make every detent land somewhere visible (0 dead steps
+ * across the 58–90°F range) without inventing precision the dial doesn't have.
+ */
+export function tempValue(tempF: number, unit: 'F' | 'C' = 'F'): string {
+  if (unit !== 'C') return String(tempF);
+  const halves = Math.round((((tempF - 32) * 5) / 9) * 2) / 2;
+  return Number.isInteger(halves) ? String(halves) : halves.toFixed(1);
+}
+
 /** Format a stored-°F temperature in the user's display unit. */
 export function formatTemp(tempF: number, unit: 'F' | 'C' = 'F'): string {
-  if (unit === 'C') return `${Math.round(((tempF - 32) * 5) / 9)}°C`;
-  return `${tempF}°F`;
+  return `${tempValue(tempF, unit)}°${unit}`;
 }
 
 /**

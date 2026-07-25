@@ -6,7 +6,7 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { PanResponder, View } from 'react-native';
-import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { estimatedRise } from '@/lib/bulkCoach';
 import { C, tick } from '@/components/theme';
 import type { RiseMark } from '@/store/useBakeStore';
@@ -16,6 +16,10 @@ const H = 132;
 const PCT_MAX = 110; // display ceiling; the model itself keeps climbing
 const ZONE_LOW = 50;
 const ZONE_HIGH = 75;
+/** Time axis grows in quarter-hour jumps — see `xMax` below. */
+const X_STEP = 15;
+/** Below this gap (px) the "now" and "target" labels would collide. */
+const LABEL_GAP = 40;
 
 interface CorridorProps {
   elapsedMinutes: number;
@@ -29,7 +33,14 @@ export function Corridor({ elapsedMinutes, targetMinutes, marks, onAddMark }: Co
   const [preview, setPreview] = useState<number | null>(null);
   const previewRef = useRef<number | null>(null);
 
-  const xMax = Math.max(targetMinutes * 1.25, elapsedMinutes + 20);
+  // The time axis must keep growing once a bulk runs past its planned end, but
+  // `elapsedMinutes` arrives as a float that changes every second. Feeding that
+  // straight into `xMax` re-sampled the whole expected band — 60-odd
+  // estimatedRise() calls plus the path strings — once per second for the rest
+  // of the bake. Quantizing to quarter-hour steps keeps the axis identical
+  // between jumps, so the band memo holds for 15 minutes at a time. The "now"
+  // marker still moves every second; it's drawn outside the memo.
+  const xMax = Math.ceil(Math.max(targetMinutes * 1.25, elapsedMinutes + 20) / X_STEP) * X_STEP;
   const x = (min: number) => (min / xMax) * w;
   const y = (pct: number) => H - (Math.min(pct, PCT_MAX) / PCT_MAX) * (H - 10) - 5;
 
@@ -140,8 +151,33 @@ export function Corridor({ elapsedMinutes, targetMinutes, marks, onAddMark }: Co
             {marks.map((m, i) => (
               <Circle key={i} cx={x(m.atMinutes)} cy={y(m.pct)} r={3.2} fill={C.cream} />
             ))}
+            {/* time axis: where the plan says bulk lands, and where we are now */}
+            <Line
+              x1={x(targetMinutes)}
+              x2={x(targetMinutes)}
+              y1={6}
+              y2={H - 4}
+              stroke="rgba(201,179,126,0.32)"
+              strokeWidth={1}
+              strokeDasharray="2 4"
+            />
+            <SvgText
+              x={x(targetMinutes) - 4}
+              y={13}
+              fontSize={9.5}
+              fill="rgba(201,179,126,0.7)"
+              textAnchor="end">
+              target
+            </SvgText>
             {/* now */}
             <Line x1={x(elapsedMinutes)} x2={x(elapsedMinutes)} y1={6} y2={H - 4} stroke="rgba(242,232,220,0.2)" strokeWidth={1} />
+            {/* Suppressed near the target line, where the two labels would overlap —
+                the honey dot already says where "now" is. */}
+            {Math.abs(x(elapsedMinutes) - x(targetMinutes)) > LABEL_GAP && (
+              <SvgText x={x(elapsedMinutes) + 4} y={13} fontSize={9.5} fill={C.textDim} textAnchor="start">
+                now
+              </SvgText>
+            )}
             <Circle
               cx={x(elapsedMinutes)}
               cy={y(preview ?? lastMark?.pct ?? currentEst)}

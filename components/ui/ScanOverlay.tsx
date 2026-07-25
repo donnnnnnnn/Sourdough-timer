@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, View } from 'react-native';
 import { C } from '@/components/theme';
 import { AppText } from './AppText';
+import { useReducedMotion } from './useReducedMotion';
 
 const H = 320;
 
@@ -64,8 +65,15 @@ function ScanBubble({ delay, left, size }: { delay: number; left: string; size: 
 export function ScanOverlay({ uri }: ScanOverlayProps) {
   const sweep = useRef(new Animated.Value(0)).current;
   const [statusIdx, setStatusIdx] = useState(0);
+  const reduced = useReducedMotion();
 
   useEffect(() => {
+    // The status line is progress information, not decoration, so it keeps
+    // cycling under Reduce Motion; the sweeping line and the rising bubbles
+    // are pure theater and stop.
+    const status = setInterval(() => setStatusIdx((i) => (i + 1) % STATUS_LINES.length), 950);
+    if (reduced) return () => clearInterval(status);
+
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(sweep, { toValue: 1, duration: 1500, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
@@ -73,12 +81,11 @@ export function ScanOverlay({ uri }: ScanOverlayProps) {
       ]),
     );
     loop.start();
-    const status = setInterval(() => setStatusIdx((i) => (i + 1) % STATUS_LINES.length), 950);
     return () => {
       loop.stop();
       clearInterval(status);
     };
-  }, [sweep]);
+  }, [sweep, reduced]);
 
   const bubbles = useMemo(
     () =>
@@ -98,25 +105,25 @@ export function ScanOverlay({ uri }: ScanOverlayProps) {
       {/* quiet the photo so the instruments read */}
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(18,14,12,0.35)' }} />
       {/* scan line */}
-      <Animated.View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          height: 3,
-          borderRadius: 1.5,
-          backgroundColor: C.accent,
-          shadowColor: C.accent,
-          shadowOffset: { width: 0, height: 0 },
-          shadowOpacity: 0.9,
-          shadowRadius: 12,
-          transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [12, H - 14] }) }],
-        }}
-      />
-      {bubbles.map((b, i) => (
-        <ScanBubble key={i} {...b} />
-      ))}
+      {!reduced && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            height: 3,
+            borderRadius: 1.5,
+            backgroundColor: C.accent,
+            shadowColor: C.accent,
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0.9,
+            shadowRadius: 12,
+            transform: [{ translateY: sweep.interpolate({ inputRange: [0, 1], outputRange: [12, H - 14] }) }],
+          }}
+        />
+      )}
+      {!reduced && bubbles.map((b, i) => <ScanBubble key={i} {...b} />)}
       <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: 14, alignItems: 'center' }}>
         <View
           style={{

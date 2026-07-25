@@ -37,6 +37,7 @@ import { Journey } from '@/components/ui/Journey';
 import { Ruler } from '@/components/ui/Ruler';
 import { Sheet } from '@/components/ui/Sheet';
 import { Squish } from '@/components/ui/Squish';
+import { useReducedMotion } from '@/components/ui/useReducedMotion';
 
 const AUTOLYSE_OPTIONS = [20, 30, 45, 60];
 
@@ -69,7 +70,13 @@ function formatMinutes(min: number) {
 /** Soft breathing dot shown while the dough is fermenting. */
 function PulseDot({ color = C.accent }: { color?: string }) {
   const pulse = useRef(new Animated.Value(0.4)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    // Reduce Motion: hold the dot lit rather than breathing it.
+    if (reduced) {
+      pulse.setValue(1);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -78,7 +85,7 @@ function PulseDot({ color = C.accent }: { color?: string }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [pulse, reduced]);
   return <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color, opacity: pulse }} />;
 }
 
@@ -116,7 +123,11 @@ function makeBubbles(count: number): BubbleSpec[] {
 
 function Bubble({ spec, once = false }: { spec: BubbleSpec; once?: boolean }) {
   const t = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    // Reduce Motion: bubbles are decoration and nothing else — they don't
+    // render at all (see the early return below), so never start the loop.
+    if (reduced) return;
     const timing = Animated.timing(t, {
       toValue: 1,
       duration: spec.duration,
@@ -131,7 +142,9 @@ function Bubble({ spec, once = false }: { spec: BubbleSpec; once?: boolean }) {
     const loop = Animated.loop(timing, { resetBeforeIteration: true });
     loop.start();
     return () => loop.stop();
-  }, [t, spec, once]);
+  }, [t, spec, once, reduced]);
+
+  if (reduced) return null;
 
   const translateY = t.interpolate({ inputRange: [0, 1], outputRange: [0, -spec.rise] });
   const translateX = t.interpolate({
@@ -205,7 +218,14 @@ function PadBurst({ trigger }: { trigger: number }) {
 /** Soft halo behind the Start button that slowly breathes, inviting the tap. */
 function StartGlow() {
   const breath = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    // Reduce Motion: keep the halo — it's what makes Start read as the primary
+    // action — but hold it at a steady mid-brightness instead of breathing.
+    if (reduced) {
+      breath.setValue(0.5);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(breath, { toValue: 1, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
@@ -214,7 +234,7 @@ function StartGlow() {
     );
     loop.start();
     return () => loop.stop();
-  }, [breath]);
+  }, [breath, reduced]);
   return (
     <Animated.View
       pointerEvents="none"
@@ -304,9 +324,16 @@ function CelebrationOverlay({ durationLabel }: { durationLabel: string }) {
     return specs;
   }, []);
   const fade = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    // Reduce Motion: the send-off still happens, it just doesn't fade in (and
+    // the bubbles above render nothing) — the words carry it.
+    if (reduced) {
+      fade.setValue(1);
+      return;
+    }
     Animated.timing(fade, { toValue: 1, duration: 250, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
-  }, [fade]);
+  }, [fade, reduced]);
   return (
     <Animated.View
       pointerEvents="none"

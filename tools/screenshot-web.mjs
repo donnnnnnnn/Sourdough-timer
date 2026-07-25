@@ -11,6 +11,10 @@
  * Screenshots land in ./web-shots/. Note: on web the Skia scene falls back
  * (no CanvasKit), so the timer background won't match native — chrome,
  * layout, and the other screens are still representative.
+ *
+ * Set REDUCED_MOTION=1 to emulate `prefers-reduced-motion: reduce` — the same
+ * signal `useReducedMotion()` reads on web (see tools/motion-check.mjs for the
+ * test that actually proves the motion stopped).
  */
 import { chromium } from 'playwright';
 import { mkdirSync } from 'fs';
@@ -31,6 +35,7 @@ const ctx = await browser.newContext({
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
   colorScheme: 'dark',
+  reducedMotion: process.env.REDUCED_MOTION ? 'reduce' : 'no-preference',
 });
 const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log(`[pageerror] ${e.message.slice(0, 200)}`));

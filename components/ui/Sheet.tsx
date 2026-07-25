@@ -9,6 +9,7 @@ import { C, motion, radius } from '@/components/theme';
 import { AppText } from './AppText';
 import { Icon } from './Icon';
 import { Squish } from './Squish';
+import { useReducedMotion } from './useReducedMotion';
 
 interface SheetProps {
   visible: boolean;
@@ -20,17 +21,23 @@ interface SheetProps {
 export function Sheet({ visible, onClose, title, children }: SheetProps) {
   const fade = useRef(new Animated.Value(0)).current;
   const rise = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
 
   useEffect(() => {
-    if (visible) {
-      fade.setValue(0);
-      rise.setValue(0);
-      Animated.parallel([
-        Animated.timing(fade, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-        Animated.spring(rise, { toValue: 1, ...motion.release, useNativeDriver: true }),
-      ]).start();
+    if (!visible) return;
+    // Reduce Motion: the sheet is simply there — no fade, no rise.
+    if (reduced) {
+      fade.setValue(1);
+      rise.setValue(1);
+      return;
     }
-  }, [visible, fade, rise]);
+    fade.setValue(0);
+    rise.setValue(0);
+    Animated.parallel([
+      Animated.timing(fade, { toValue: 1, duration: 220, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.spring(rise, { toValue: 1, ...motion.release, useNativeDriver: true }),
+    ]).start();
+  }, [visible, fade, rise, reduced]);
 
   if (!visible) return null;
 

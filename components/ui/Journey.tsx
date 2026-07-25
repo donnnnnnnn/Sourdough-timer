@@ -12,6 +12,7 @@ import { AppText } from './AppText';
 import { Icon } from './Icon';
 import { Ruler } from './Ruler';
 import { Squish } from './Squish';
+import { useReducedMotion } from './useReducedMotion';
 
 function formatClock(timestamp: number) {
   return new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -28,7 +29,13 @@ function formatMinutes(min: number) {
 /** Soft breathing dot marking "you are here". */
 function BreathingDot({ color }: { color: string }) {
   const pulse = useRef(new Animated.Value(0.4)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    // Reduce Motion: the dot still marks "you are here", it just holds steady.
+    if (reduced) {
+      pulse.setValue(1);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -37,7 +44,7 @@ function BreathingDot({ color }: { color: string }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [pulse, reduced]);
   return (
     <Animated.View
       style={{
@@ -64,14 +71,22 @@ function PhaseWords({ copy, expanded, onToggle }: { copy: PhaseCopy; expanded: b
   const fade = useRef(new Animated.Value(1)).current;
   const shown = useRef(copy);
   const [, force] = useState(0);
+  const reduced = useReducedMotion();
   useEffect(() => {
     if (shown.current.title === copy.title) return;
+    // Reduce Motion: swap the words outright rather than crossfading.
+    if (reduced) {
+      shown.current = copy;
+      fade.setValue(1);
+      force((n) => n + 1);
+      return;
+    }
     Animated.timing(fade, { toValue: 0, duration: 260, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
       shown.current = copy;
       force((n) => n + 1);
       Animated.timing(fade, { toValue: 1, duration: 360, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
     });
-  }, [copy, fade]);
+  }, [copy, fade, reduced]);
   const c = shown.current;
   return (
     <Animated.View style={{ opacity: fade }}>

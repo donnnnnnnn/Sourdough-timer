@@ -113,6 +113,14 @@ build + Playwright screenshots. These need a real phone before release:
       now).
 - [ ] Haptic pass feels right (not buzzy): press thumps, dial ticks,
       bulk-end Success.
+- [ ] **Reduce Motion** (`components/ui/useReducedMotion.ts`): with the OS
+      switch on (iOS Settings → Accessibility → Motion; Android → Accessibility
+      → Remove animations), the Skia scene holds one still frame, the breathing
+      dots and Start halo sit steady, bubbles don't appear, and sheets open
+      without rising. Flip the switch *while the app is open* — the hook
+      listens for `reduceMotionChanged` and should react without a restart.
+      Verified on web (ambient repaint drops to 0.00%, see
+      `tools/motion-check.mjs`); only the native Skia freeze is unverified.
 
 **Consciously dropped in the redesign** (add back only if missed): the
 orphaned `/diagnose` screen (never reachable; its quiz + report card now live

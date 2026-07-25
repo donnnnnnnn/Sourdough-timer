@@ -92,6 +92,10 @@ import {
   type DoughState,
 } from '../model/doughState';
 import { screenRects, type GlassScreenRect } from './glassStage';
+import { useReducedMotion } from './ui/useReducedMotion';
+
+/** Clock position the scene freezes at when Reduce Motion is on (seconds). */
+const STILL_FRAME_SEC = 7.5;
 
 // ── Palette (0..255 rgb) — matches fermentation-art-spec.md & scene.js ───────
 const P = {
@@ -1309,8 +1313,19 @@ export function SkiaFermentationScene({
   // uneven — and 30fps is itself choppy for continuous ambient drift. The
   // 1ms epsilon keeps a frame from slipping a whole vsync tick when the
   // timestamp lands fractionally early.
+  //
+  // Reduce Motion holds the clock at STILL_FRAME_SEC instead of running it.
+  // The scene keeps every organism, every colour and the whole composition —
+  // it just becomes a photograph of the culture rather than a film of it. The
+  // constant is non-zero because t=0 catches several organisms at the start of
+  // their drift, all posed identically; a few seconds in they're scattered.
   const [timeSec, setTimeSec] = useState(0);
+  const reducedMotion = useReducedMotion();
   useEffect(() => {
+    if (reducedMotion) {
+      setTimeSec(STILL_FRAME_SEC);
+      return;
+    }
     let raf = 0;
     let start: number | null = null;
     let last = -Infinity;
@@ -1325,7 +1340,7 @@ export function SkiaFermentationScene({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [reducedMotion]);
 
   // Glass panel positions (screen-space rects of every registered GlassCard).
   const glass = glassEnabled ? screenRects() : EMPTY_GLASS;

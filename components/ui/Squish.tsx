@@ -6,6 +6,7 @@
 import { useRef, type ReactNode } from 'react';
 import { Animated, TouchableOpacity, type StyleProp, type ViewStyle } from 'react-native';
 import { motion, thump, Haptics } from '@/components/theme';
+import { useReducedMotion } from './useReducedMotion';
 
 interface SquishProps {
   onPress: () => void;
@@ -43,14 +44,28 @@ export function Squish({
 }: SquishProps) {
   const scale = useRef(new Animated.Value(1)).current;
   const skew = useRef(new Animated.Value(0)).current;
+  const reduced = useReducedMotion();
 
+  // Reduce Motion: the press still registers visually (TouchableOpacity's
+  // fade), but the squish becomes an instant state change instead of a
+  // spring — no bounce, no skew.
   const pressIn = () => {
+    if (reduced) {
+      scale.setValue(pressScale);
+      if (dough) skew.setValue(0);
+      return;
+    }
     Animated.spring(scale, { toValue: pressScale, ...motion.pressIn, useNativeDriver: true }).start();
     if (dough) {
       Animated.spring(skew, { toValue: 1, ...motion.pressIn, useNativeDriver: true }).start();
     }
   };
   const pressOut = () => {
+    if (reduced) {
+      scale.setValue(1);
+      if (dough) skew.setValue(0);
+      return;
+    }
     Animated.spring(scale, { toValue: 1, ...motion.release, useNativeDriver: true }).start();
     if (dough) {
       Animated.spring(skew, { toValue: 0, ...motion.release, useNativeDriver: true }).start();

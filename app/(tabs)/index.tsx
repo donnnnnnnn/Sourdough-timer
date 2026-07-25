@@ -43,6 +43,7 @@ const AUTOLYSE_OPTIONS = [20, 30, 45, 60];
 
 const FOLD_INTERVALS = [30, 45, 60];
 const FOLD_LATE_THRESHOLD_MIN = 5;
+const FOLD_IMMINENT_SEC = 5 * 60;  // when the pad countdown turns honey
 const TARGET_STEP = 15;       // ruler snaps expected bulk in 15-min detents
 const TARGET_MIN = 60;
 const TARGET_MAX = 720;
@@ -674,6 +675,17 @@ export default function HomeScreen() {
     : 0;
   const lateMinutes = nextFoldDueTimestamp && secondsUntilNextFold < 0 ? Math.floor(-secondsUntilNextFold / 60) : 0;
   const foldIsLate = lateMinutes >= FOLD_LATE_THRESHOLD_MIN;
+  const foldIsDue = Boolean(nextFoldDueTimestamp) && secondsUntilNextFold <= 0 && !foldIsLate;
+  // The pad countdown used to sit in honey for the whole interval, competing
+  // with the hero digits even when the next fold was an hour away. Honey is
+  // reserved for what's alive right now (theme.ts), so the label earns it only
+  // as the fold approaches: straw while it's distant, honey inside the last
+  // five minutes, ember once it's actually due.
+  const foldLabelColor = foldIsDue
+    ? C.ember
+    : secondsUntilNextFold <= FOLD_IMMINENT_SEC
+      ? C.accent
+      : C.straw;
 
   // First couple of minutes: caption acknowledges the levain just went in.
   const justStarted = isActive && elapsedSecs < 120;
@@ -1002,8 +1014,12 @@ export default function HomeScreen() {
                       <AppText role="label" color={C.ember}>
                         Fold {completedFolds + 1} due · {lateMinutes}m ago
                       </AppText>
+                    ) : foldIsDue ? (
+                      <AppText role="label" color={C.ember}>
+                        Fold {completedFolds + 1} due now
+                      </AppText>
                     ) : (
-                      <AppText role="label" color={C.accent} style={{ fontVariant: ['tabular-nums'] }}>
+                      <AppText role="label" color={foldLabelColor} style={{ fontVariant: ['tabular-nums'] }}>
                         Next fold in {nextFold.minutes}:{nextFold.seconds}
                       </AppText>
                     )}

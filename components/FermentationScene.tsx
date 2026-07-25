@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { View, Animated, Easing } from 'react-native';
+import { useReducedMotion } from '@/components/ui/useReducedMotion';
 
 // ---------------------------------------------------------------------------
 // Fermentation scene — one continuous, slowly-evolving tableau driven entirely
@@ -117,10 +118,18 @@ function startLoop(
   });
 }
 
+// Every organism's drift and breathing comes through these two hooks, so
+// honouring Reduce Motion here freezes the whole tableau in one place: the
+// organisms stay exactly where they are, mid-pose, and simply stop moving.
 function usePingPong(seed: number, duration = 3500) {
   const t = useRef(new Animated.Value(0)).current;
   const alive = useRef(true);
+  const reduced = useReducedMotion();
   useEffect(() => {
+    if (reduced) {
+      t.setValue(0.5);
+      return;
+    }
     const d = duration + (seed % 5) * 400;
     const delay = (seed % 7) * 200;
     let forward = true;
@@ -134,20 +143,25 @@ function usePingPong(seed: number, duration = 3500) {
     };
     const timer = setTimeout(tick, delay);
     return () => { alive.current = false; clearTimeout(timer); };
-  }, [t, seed, duration]);
+  }, [t, seed, duration, reduced]);
   return t;
 }
 
 function useSweep(seed: number, duration = 6000) {
   const t = useRef(new Animated.Value(0)).current;
   const alive = useRef(true);
+  const reduced = useReducedMotion();
   useEffect(() => {
+    if (reduced) {
+      t.setValue(0.5);
+      return;
+    }
     const d = duration + (seed % 5) * 500;
     const delay = (seed % 9) * 250;
     alive.current = true;
     const timer = setTimeout(() => startLoop(t, 0, 1, d, Easing.inOut(Easing.sin), alive), delay);
     return () => { alive.current = false; clearTimeout(timer); };
-  }, [t, seed, duration]);
+  }, [t, seed, duration, reduced]);
   return t;
 }
 

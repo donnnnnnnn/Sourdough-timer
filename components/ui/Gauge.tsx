@@ -7,6 +7,7 @@ import { Animated, Easing, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { C } from '@/components/theme';
 import { AppText } from './AppText';
+import { useReducedMotion } from './useReducedMotion';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -21,6 +22,7 @@ interface GaugeProps {
 export function Gauge({ value, color = C.accent, size = 116, caption = 'confidence' }: GaugeProps) {
   const anim = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(0);
+  const reduced = useReducedMotion();
 
   const stroke = 9;
   const r = (size - stroke) / 2;
@@ -28,6 +30,13 @@ export function Gauge({ value, color = C.accent, size = 116, caption = 'confiden
   const SWEEP = 0.75; // 270°
 
   useEffect(() => {
+    // Reduce Motion: land on the final reading straight away — the number is
+    // the point, the count-up was only flourish.
+    if (reduced) {
+      anim.setValue(value);
+      setShown(Math.round(value * 100));
+      return;
+    }
     const id = anim.addListener(({ value: v }) => setShown(Math.round(v * 100)));
     Animated.timing(anim, {
       toValue: value,
@@ -36,7 +45,7 @@ export function Gauge({ value, color = C.accent, size = 116, caption = 'confiden
       useNativeDriver: false, // animates an SVG stroke prop
     }).start();
     return () => anim.removeListener(id);
-  }, [anim, value]);
+  }, [anim, value, reduced]);
 
   return (
     <View

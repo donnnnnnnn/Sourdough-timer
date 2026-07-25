@@ -6,6 +6,7 @@
 import { useMemo, useRef } from 'react';
 import { PanResponder, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { formatTemp, tempValue } from '@/lib/bulkCoach';
 import { C, tick } from '@/components/theme';
 import { AppText } from './AppText';
 
@@ -44,7 +45,9 @@ export function Dial({ valueF, min = 58, max = 90, onChange, unit }: DialProps) 
 
   const angle = 180 - ((valueF - min) / (max - min)) * 180;
   const thumb = pt(angle);
-  const display = unit === 'C' ? `${Math.round(((valueF - 32) * 5) / 9)}°` : `${valueF}°`;
+  // Shares lib/bulkCoach's converter so the dial and every caption agree; the
+  // unit letter is dropped because the °F/°C toggle sits right beside the dial.
+  const display = `${tempValue(valueF, unit)}°`;
 
   const pan = useMemo(
     () =>
@@ -77,7 +80,7 @@ export function Dial({ valueF, min = 58, max = 90, onChange, unit }: DialProps) 
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Kitchen temperature"
-        accessibilityValue={{ text: display }}
+        accessibilityValue={{ text: formatTemp(valueF, unit) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => {
           const delta = e.nativeEvent.actionName === 'increment' ? 1 : -1;

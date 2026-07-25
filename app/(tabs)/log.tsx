@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Image, Platform, ScrollView, View } from 'react-native';
+import { Image, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
@@ -15,6 +15,7 @@ import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { DoughButton } from '@/components/ui/DoughButton';
+import { EmptyShelf } from '@/components/ui/EmptyShelf';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FoldHud } from '@/components/ui/FoldHud';
 import { Gauge } from '@/components/ui/Gauge';
@@ -172,9 +173,11 @@ function VerdictChip({ diagnosis }: { diagnosis: Diagnosis }) {
 }
 
 /** One loaf on the shelf: photo-led card, verdict chip, key numbers. */
-function LoafCard({ item, onPress }: { item: BakeLog; onPress: () => void }) {
+function LoafCard({ item, onPress, width }: { item: BakeLog; onPress: () => void; width: number }) {
   return (
-    <View style={{ width: '48%' }}>
+    // Plain outer View carries the width: Squish wraps its children in a
+    // TouchableOpacity, so sizing Squish itself would size the inner view.
+    <View style={{ width }}>
       <Squish
         onPress={onPress}
         accessibilityLabel={`Bake from ${formatDate(item.timestamp)}: ${DIAGNOSIS_COPY[item.diagnosis].title}, ${formatMinutes(item.bulkDurationMinutes)} bulk`}>
@@ -210,10 +213,37 @@ function LoafCard({ item, onPress }: { item: BakeLog; onPress: () => void }) {
 
 type Step = 'sessions' | 'quick' | 'photo' | 'analyzing' | 'result' | 'tiebreaker';
 
+const PAGE_PAD = 24;        // matches `pageTop` below
+const GRID_GAP = 12;
+const LOAF_TARGET_W = 170;  // the width a loaf card wants to be, in points
+
+/**
+ * How many loaves fit across. Fixed at `width: '48%'` this was always two
+ * columns, which on a tablet (app.json sets supportsTablet) meant two enormous
+ * cards with a photo blown up past its resolution. Aim for ~170pt cards and
+ * let the count follow the window; never fewer than two, so a phone still
+ * reads as a shelf rather than a list.
+ */
+function loafGrid(windowWidth: number) {
+  const content = windowWidth - PAGE_PAD * 2;
+  const columns = Math.max(2, Math.round((content + GRID_GAP) / (LOAF_TARGET_W + GRID_GAP)));
+  return { columns, cardWidth: (content - GRID_GAP * (columns - 1)) / columns };
+}
+
 export default function ShelfScreen() {
   const insets = useSafeAreaInsets();
-  const pageTop = { padding: 24, paddingTop: insets.top + 16, paddingBottom: 48 };
-  const { pendingSessions, bakeLogs, saveLog, lastEndedBulk, undoEndBulk, tempUnit } = useBakeStore();
+  const pageTop = { padding: PAGE_PAD, paddingTop: insets.top + 16, paddingBottom: 48 };
+  const { cardWidth } = loafGrid(useWindowDimensions().width);
+  const {
+    pendingSessions,
+    bakeLogs,
+    saveLog,
+    lastEndedBulk,
+    undoEndBulk,
+    tempUnit,
+    setTargetDuration,
+    setDefaultFoldCount,
+  } = useBakeStore();
   const [step, setStep] = useState<Step>('sessions');
   const [activeSession, setActiveSession] = useState<PendingSession | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -295,6 +325,22 @@ export default function ShelfScreen() {
     const persisted = photoUri ? await persistPhoto(photoUri, activeSession.id) : undefined;
     saveLog(activeSession.id, diagResult.diagnosis as Diagnosis, persisted ? { photoUri: persisted } : undefined);
     resetToSessions();
+  }
+
+  /**
+   * Carry a past bake's plan over to a new one. The plan knobs on the Bake
+   * screen are local state seeded from the store, so this writes the store and
+   * lets that screen re-seed when it regains focus.
+   *
+   * Deliberately only the *plan* — planned bulk length and fold count. Kitchen
+   * temperature is a reading, not a decision; re-filling today's dial with a
+   * measurement from a past bake would be quietly wrong.
+   */
+  function bakeAgain(log: BakeLog) {
+    setTargetDuration(log.bulkDurationMinutes);
+    setDefaultFoldCount(log.foldCount);
+    setDetailLog(null);
+    router.push('/');
   }
 
   async function handleShare() {
@@ -431,7 +477,7 @@ export default function ShelfScreen() {
 
           {bakeLogs.length === 0 ? (
             <EmptyState
-              icon="shelf"
+              illustration={<EmptyShelf />}
               title="Your shelf is waiting for its first loaf."
               body="Finish a bulk ferment and log how the crumb turned out — scan it with a photo and it lives here, crust and all."
               actionLabel="Start a bake"
@@ -447,9 +493,9 @@ export default function ShelfScreen() {
                 />
                 <Stat value={streak > 0 ? `${streak}×` : String(bakeLogs.filter((l) => l.diagnosis === 'properly_fermented').length)} caption={streak > 0 ? 'streak' : 'dialed in'} />
               </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 12, justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 12, columnGap: GRID_GAP }}>
                 {bakeLogs.map((item) => (
-                  <LoafCard key={item.id} item={item} onPress={() => setDetailLog(item)} />
+                  <LoafCard key={item.id} item={item} onPress={() => setDetailLog(item)} width={cardWidth} />
                 ))}
               </View>
             </>
@@ -519,6 +565,13 @@ export default function ShelfScreen() {
               </AppText>
 
               <View style={{ gap: 10, marginTop: 18 }}>
+                <DoughButton
+                  label="Bake it again"
+                  icon="undo"
+                  onPress={() => bakeAgain(detailLog)}
+                  variant="cream"
+                  size="md"
+                />
                 {Platform.OS !== 'web' && (
                   <DoughButton
                     label={sharing ? 'Preparing…' : 'Share this bake'}

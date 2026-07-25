@@ -121,6 +121,20 @@ build + Playwright screenshots. These need a real phone before release:
       listens for `reduceMotionChanged` and should react without a restart.
       Verified on web (ambient repaint drops to 0.00%, see
       `tools/motion-check.mjs`); only the native Skia freeze is unverified.
+- [ ] **Instrument feel** (handoff R3): the Dial maps ~180pt of arc to 32°F,
+      about 5.6pt per detent — check it isn't twitchy under a real thumb, and
+      that the Corridor's drag-to-log is reachable one-handed. Tune
+      `motion.pressIn/release` if the squish feels mushy on a 120Hz screen.
+      (The Ruler's whole 58pt strip is the touch target, not its 22×34 thumb,
+      so this is a feel question, not a reachability one.)
+- [ ] **Icon glyphs at size** (handoff R9): `undo` (approximate arc math),
+      `fold` (wave + arrowhead) and `share` at 12–14px on a real screen, plus
+      `clock`/`shelf` in the web tab bar and `undo` at button size on the
+      Shelf's "Bake it again".
+- [ ] **Scan ritual against real model latency** (handoff R10): the 2.6s dwell
+      is a floor, not an addition (`Promise.all([analyze, delay(2600)])`), so
+      it can't slow a slow model down — but confirm the 950ms status-line
+      cadence still reads well when inference takes longer than the dwell.
 
 **Consciously dropped in the redesign** (add back only if missed): the
 orphaned `/diagnose` screen (never reachable; its quiz + report card now live

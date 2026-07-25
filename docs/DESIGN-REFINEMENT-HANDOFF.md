@@ -7,8 +7,34 @@ show evidence (screenshots, measurements) per CLAUDE.md.
 
 ## Where things stand
 
-All work lives on **`claude/design-modernization-ux-lc5tfk`** — pushed, **not
-merged to main, no PR opened** (owner hasn't asked for one). Seven commits:
+**Update, second refinement session:** the original design branch was merged
+to `main` via PR #14. Refinements R1, R2, R4, R5, R6, R7, R8, R11 and R12 are
+done and live on **`claude/design-modernization-ux-lc5tfk-rwowjn`** (one commit
+each — see the backlog below for per-item status). What's left is device-gated:
+**R3, R9, and the rest of R10.**
+
+That session also added evidence tooling under `tools/`, all of which takes
+`CHROMIUM_PATH` and `OUT_DIR`:
+
+| Tool | What it proves |
+|---|---|
+| `measure-web.mjs` | scroll-height baselines for all three screens |
+| `motion-check.mjs` | that Reduce Motion actually stops the motion (frame diffing) |
+| `fold-label-check.mjs` | the pad countdown's straw → honey → ember ramp |
+| `celsius-check.mjs` | every dial detent changes the °C reading |
+| `journey-check.mjs` | fold collapse, ruler auto-close, header truncation |
+| `shelf-grid-check.mjs` | the loaf grid's column count across window widths |
+| `bake-again-check.mjs` | a past bake's plan reaches the Bake screen |
+
+Several of these seed `localStorage` with a `bake-store` v2 payload to reach
+states that would otherwise take hours of real bake time. That trick is worth
+reusing — Playwright's `page.clock` API is the obvious alternative and it
+**hangs this app's boot**, because `waitUntil: 'networkidle'` never settles
+against a frozen clock.
+
+### The original build (now on `main`)
+
+Seven commits:
 
 | Commit | What it did |
 |---|---|
@@ -36,16 +62,20 @@ npx serve dist -l 8787 &              # then screenshot with Playwright
 node tools/screenshot-web.mjs         # or drive it manually
 ```
 
-Measure scroll height (the compaction metric) in a Playwright page:
+The scroll-height metric is now a script rather than a snippet pasted into a
+console — `node tools/measure-web.mjs` prints all three screens.
 
-```js
-[...document.querySelectorAll('div')].filter(d => d.scrollHeight > d.clientHeight + 40)
-  .sort((a,b) => b.scrollHeight - a.scrollHeight)[0]?.scrollHeight
+Current baselines at 390×844: **idle 1001px, active 1130px, Shelf fits one
+screen when empty.** Every refinement listed below held these exactly. Don't
+regress them without a reason you can defend.
+
+In this cloud container Playwright's bundled browser doesn't match the
+pre-installed one, so every tool takes an explicit path:
+
+```bash
+CHROMIUM_PATH=/opt/pw-browsers/chromium-1194/chrome-linux/chrome \
+  OUT_DIR=./web-shots node tools/screenshot-web.mjs
 ```
-
-Current baselines at 390×844: **idle 1001px (1.26 screens), active 1130px
-(1.42), Shelf fits ~1 screen when empty.** Don't regress these without a
-reason you can defend.
 
 Note: on web the Skia scene intentionally falls back to the pure-JS
 `FermentationScene` (drifting orbs) — the real microscopy scene is
@@ -87,79 +117,72 @@ native-only. Judge glass/scene interplay on device, not on web.
    snapshot, late-fold flow) predates the redesign and is battle-tested —
    restyle around it, don't refactor it casually.
 
-## Refinement backlog (ranked; each independently shippable)
+## Refinement backlog
 
-**R1 — Reduce-motion support (a11y gap, known).** Nothing respects
-`prefers-reduced-motion`/`AccessibilityInfo.isReduceMotionEnabled()`:
-`Squish`, `BreathingDot`, `PulseDot`, `StartGlow`, bubbles, `ScanOverlay`
-sweep. Add a `useReducedMotion()` hook in the kit; when true, swap springs
-for instant state changes and stop ambient loops. The Skia scene itself
-should probably dim to a static frame.
+**Done** (one commit each, on `claude/design-modernization-ux-lc5tfk-rwowjn`):
 
-**R2 — Corridor band recompute (perf, known).** In
-`components/ui/Corridor.tsx`, `xMax = max(target*1.25, elapsed+20)` feeds
-the band `useMemo` — once `elapsed+20` exceeds `target*1.25` (late bulk),
-the band re-samples **every second**. Quantize `xMax` to 15-minute steps
-before the memo. While there: consider light time-axis labels (start /
-target / now).
+- **R1 — Reduce-motion support.** `components/ui/useReducedMotion.ts` is the
+  single source of truth (matchMedia on web, `AccessibilityInfo` +
+  `reduceMotionChanged` on native). Ambient loops hold steady, bubbles don't
+  render, transitions become instant, both fermentation scenes freeze. Ambient
+  repaint measured 0.91% → 0.00% (idle) and 0.97% → 0.06% (active, the residue
+  being the clock digits). **The native Skia freeze is unverified** — it's in
+  launch-checklist §5.
+- **R2 — Corridor band recompute.** `xMax` quantized to 15-minute steps: 4801
+  band rebuilds → 7 over a 6h bake against a 4h target. Also added the time-axis
+  labels the item suggested (dashed target line, "now"/"target").
+- **R4 — Pad label focus.** Straw → honey inside 5 minutes → ember when due.
+  Also closed the dead zone where a due-but-not-late fold read
+  "NEXT FOLD IN 00:00"; it now says "Fold N due now".
+- **R5 — Journey polish.** (a) folds collapse into one row after three, tap to
+  expand; (b) the ruler auto-closes 3.2s after the last detent; (d) the 320pt
+  header **was** truncating ("3/5 · THE…") and now sheds the ordinal and the
+  word "lands" instead. **(c) is still an open question for the owner** — see
+  below.
+- **R6 — °C granularity.** 14 of 32 detents showed no change in whole-°C mode.
+  °C now displays half-degrees: 33 detents, 33 distinct readings. The conversion
+  moved into `lib/bulkCoach.tempValue`, which the Dial had been duplicating.
+- **R7 — "Bake it again."** Solved as the item suggested: write the store from
+  the Shelf, re-seed the Bake screen's local plan state on focus (guarded on
+  being idle). Carries planned bulk + fold count only, deliberately not the
+  kitchen temperature — that's a reading, not a decision.
+- **R8 — Shelf grid on wide screens.** Column count computed from
+  `useWindowDimensions` against a ~170pt target card, floored at two. 390pt → 2
+  columns (unchanged), 820pt → 4, 1024pt → 5.
+- **R11 — Empty-state illustration.** A drawn shelf, a dashed loaf, one bubble.
+  `EmptyState` gained an optional `illustration` slot. Note: the bubble is an
+  `Animated.View` over the SVG, **not** an animated `<Circle>` — animating SVG
+  attributes forces `useNativeDriver: false` and re-renders the subtree every
+  frame (the first version made Playwright's screenshot time out).
+- **R12 — Sweep the leftovers.** `fonts.mono`, the `C.purple*`/`C.orange*`
+  aliases and Journey's dead `autolyse` path are gone. The web tab bar's icons
+  now come from `components/ui/Icon.tsx`, which let `lucide-react-native` go
+  entirely: **web bundle 4.8MB → 3MB**, A/B measured.
 
-**R3 — Feel pass on the instruments (needs device).** Dial maps ~180px of
-arc to 32°F → ~5.6px per detent; may be twitchy. Options: bigger arc radius,
-value smoothing, or accept. Ruler thumb (22×34) may be small for floury
-thumbs — consider 26×40 + `hitSlop`. Corridor drag-to-log needs a real
-finger to judge. Tune `motion.pressIn/release` spring constants if squish
-feels mushy on 120Hz screens.
+**Still open — all three need a physical device:**
 
-**R4 — Pad label focus.** The pad's "NEXT FOLD IN mm:ss" label competes
-with the hero digits when both are honey. Consider: label in straw until
-the fold is <5 min out, then honey; ember when due (already ember when
-late). One-line change in the pad status block (`index.tsx`).
+**R3 — Feel pass on the instruments.** Dial maps ~180px of arc to 32°F
+(~5.6px per detent); may be twitchy. Tune `motion.pressIn/release` if the
+squish feels mushy on 120Hz screens. One correction to the original note: the
+Ruler's **whole 58pt strip** carries the PanResponder, not the 22×34 thumb, so
+the touch target already clears 44pt — the thumb is a visual indicator and
+`hitSlop` would do nothing. Resizing it is purely a look-and-feel call.
 
-**R5 — Journey polish.** (a) With >6 planned folds the milestone list gets
-long — collapse recorded folds into one row ("Folds 1–4 ✓") once ≥3 are
-done. (b) `editTarget` stays open until re-tapped — consider auto-closing a
-few seconds after the last ruler change. (c) `scienceOpen` persists across
-phase changes — arguably right (a reader keeps reading); confirm with the
-owner. (d) Check header truncation at iPhone SE width (320pt).
+**R9 — Icon micro-review at size.** Check `undo` (arc math is approximate),
+`fold` (wave + arrowhead), `share` at 12–14px on a real screen. Note `undo` now
+also appears at button size on the Shelf's "Bake it again", and `clock`/`shelf`
+appear in the web tab bar.
 
-**R6 — °C display granularity.** Dial detents are 1°F; in °C mode some
-detents don't change the displayed integer (0.55°C per step). Either show
-halves in °C ("24.5°") or make °C mode snap the underlying value to whole-°C
-equivalents. Small, but international users will notice.
+**R10 — Celebration v2 + scan-ritual tuning.** The plan's "scene surge" on bulk
+end is still unbuilt. One part of this item is already settled by inspection:
+the ritual does **not** add latency when the model is slow — `handlePhoto` uses
+`Promise.all([analyzeCrumbPhoto(uri), delay(2600)])`, so 2.6s is a floor, not
+an addition. The status-line cadence still wants checking against real model
+latency on device.
 
-**R7 — "Bake it again."** On the Shelf detail sheet, a button that pre-fills
-the plan from that bake. Blocker: `plannedTarget`/`foldCount` are local
-`useState` in `index.tsx` seeded once from the store. Cleanest fix: on
-press, call `setTargetDuration`/`setDefaultFoldCount` in the store, then
-have the idle screen initialize from store on focus (or lift plannedTarget
-into the store outright). Then `router.push('/')`.
-
-**R8 — Shelf grid on wide screens.** Loaf cards are `width: '48%'` — on
-tablets that's two huge columns. Switch to a computed column count from
-`useWindowDimensions` (target ~170pt cards). Also: `supportsTablet` is true
-in app.json, so someone will see it.
-
-**R9 — Icon micro-review at size.** The custom glyphs were only judged at
-web-render sizes. On device, check `undo` (arc math is approximate), `fold`
-(wave + arrowhead), `share` at 12–14px. Nudge paths in
-`components/ui/Icon.tsx`; glyphs are plain SVG path data.
-
-**R10 — Celebration v2 + scan-ritual tuning.** The plan's "scene surge" on
-bulk end is unbuilt (celebration is the restyled original). ScanOverlay's
-2.6s minimum dwell and status-line cadence (950ms) were tuned blind —
-verify against a real photo + real model latency, and make sure the ritual
-never *adds* meaningful latency when the model is slow anyway.
-
-**R11 — Empty-state illustration.** The Shelf empty state uses the `shelf`
-glyph in a rounded square. The plan imagined a small warm illustration
-(empty wooden shelf, one hopeful bubble). A hand-tuned SVG scene (~60 lines)
-would lift the first-run moment considerably.
-
-**R12 — Sweep the leftovers.** `fonts.mono` (deprecated, unreferenced),
-`C.purple*/C.orange*` aliases (grep before deleting), lucide imports (web
-tab bar only — fine, or swap to the custom set for full consistency),
-`Journey`'s unused `autolyse` prop path if the autolyse card stays inline in
-`index.tsx`.
+**Open question for the owner (R5c):** `scienceOpen` on the Journey card stays
+open across phase changes. That reads right — someone who opened the science is
+probably still reading it — so it was left alone, but it's the owner's call.
 
 ## Watch-outs discovered while building
 

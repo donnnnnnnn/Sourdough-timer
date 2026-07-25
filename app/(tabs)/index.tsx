@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
 import { useBakeStore } from '@/store/useBakeStore';
 import { suggestBulk, estimatedRise, foldLatenessAdvice, formatTemp } from '@/lib/bulkCoach';
@@ -432,6 +432,19 @@ export default function HomeScreen() {
   const autolyseRunning = autolyseStartTimestamp !== null && now < autolyseEndTs;
   const autolyseDone = autolyseStartTimestamp !== null && now >= autolyseEndTs;
   const autolyseNotificationId = useRef<string | null>(null);
+
+  // `plannedTarget` / `foldCount` are local state seeded from the store when
+  // this screen first mounts, so the Shelf's "Bake it again" — which writes the
+  // store and navigates here — would otherwise leave the plan showing stale
+  // numbers. Re-seed whenever the tab regains focus, but only while idle: once
+  // a bulk is running these fields belong to that bake.
+  useFocusEffect(
+    useCallback(() => {
+      if (isActive || autolyseStartTimestamp !== null) return;
+      setPlannedTarget(targetDurationMinutes);
+      setFoldCount(defaultFoldCount);
+    }, [isActive, autolyseStartTimestamp, targetDurationMinutes, defaultFoldCount]),
+  );
 
   // Entrance for the active view: scroll home, then fade/slide in — without
   // the scroll reset the active view inherits whatever offset the setup list

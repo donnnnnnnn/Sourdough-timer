@@ -234,7 +234,16 @@ export default function ShelfScreen() {
   const insets = useSafeAreaInsets();
   const pageTop = { padding: PAGE_PAD, paddingTop: insets.top + 16, paddingBottom: 48 };
   const { cardWidth } = loafGrid(useWindowDimensions().width);
-  const { pendingSessions, bakeLogs, saveLog, lastEndedBulk, undoEndBulk, tempUnit } = useBakeStore();
+  const {
+    pendingSessions,
+    bakeLogs,
+    saveLog,
+    lastEndedBulk,
+    undoEndBulk,
+    tempUnit,
+    setTargetDuration,
+    setDefaultFoldCount,
+  } = useBakeStore();
   const [step, setStep] = useState<Step>('sessions');
   const [activeSession, setActiveSession] = useState<PendingSession | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -316,6 +325,22 @@ export default function ShelfScreen() {
     const persisted = photoUri ? await persistPhoto(photoUri, activeSession.id) : undefined;
     saveLog(activeSession.id, diagResult.diagnosis as Diagnosis, persisted ? { photoUri: persisted } : undefined);
     resetToSessions();
+  }
+
+  /**
+   * Carry a past bake's plan over to a new one. The plan knobs on the Bake
+   * screen are local state seeded from the store, so this writes the store and
+   * lets that screen re-seed when it regains focus.
+   *
+   * Deliberately only the *plan* — planned bulk length and fold count. Kitchen
+   * temperature is a reading, not a decision; re-filling today's dial with a
+   * measurement from a past bake would be quietly wrong.
+   */
+  function bakeAgain(log: BakeLog) {
+    setTargetDuration(log.bulkDurationMinutes);
+    setDefaultFoldCount(log.foldCount);
+    setDetailLog(null);
+    router.push('/');
   }
 
   async function handleShare() {
@@ -540,6 +565,13 @@ export default function ShelfScreen() {
               </AppText>
 
               <View style={{ gap: 10, marginTop: 18 }}>
+                <DoughButton
+                  label="Bake it again"
+                  icon="undo"
+                  onPress={() => bakeAgain(detailLog)}
+                  variant="cream"
+                  size="md"
+                />
                 {Platform.OS !== 'web' && (
                   <DoughButton
                     label={sharing ? 'Preparing…' : 'Share this bake'}

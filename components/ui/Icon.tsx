@@ -4,6 +4,7 @@
  * clash with the microscopy art and render differently per OS) and generic
  * icon-font glyphs in product surfaces.
  */
+import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { C } from '@/components/theme';
 
@@ -34,7 +35,8 @@ export type IconName =
 interface IconProps {
   name: IconName;
   size?: number;
-  color?: string;
+  /** ColorValue, not string: RN's tabBarIcon hands us one of its opaque colors. */
+  color?: ColorValue;
   strokeWidth?: number;
 }
 

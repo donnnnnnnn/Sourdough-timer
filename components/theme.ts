@@ -49,13 +49,6 @@ export const C = {
   violetBorder: 'rgba(201,168,214,0.30)',
   teal: '#6FB8A8',          // amylase
   coral: '#E58C76',         // protease
-  // Deprecated aliases (pre-redesign names) — do not use in new code.
-  purple: '#C9A8D6',
-  purpleSoft: 'rgba(201,168,214,0.12)',
-  purpleBorder: 'rgba(201,168,214,0.30)',
-  orange: '#CE7B42',
-  orangeSoft: 'rgba(206,123,66,0.14)',
-  orangeBorder: 'rgba(206,123,66,0.32)',
   tabBar: '#1C1614',
 };
 
@@ -86,8 +79,6 @@ export const fonts = {
   display: 'Fraunces_500Medium',
   displayLight: 'Fraunces_400Regular',
   displayBold: 'Fraunces_600SemiBold',
-  /** @deprecated pre-redesign timer font — numerals now use `type.hero/stat`. */
-  mono: Platform.select({ ios: 'Menlo', default: 'monospace' }) as string,
 };
 
 const tabular: TextStyle = { fontVariant: ['tabular-nums'] };

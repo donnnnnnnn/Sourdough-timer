@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, View, useWindowDimensions } from 'react-native';
-import { AUTOLYSE_COPY, PHASE_SCRIPT, bulkPhaseIndex, type PhaseCopy } from '@/components/FermentationScene';
+import { PHASE_SCRIPT, bulkPhaseIndex, type PhaseCopy } from '@/components/FermentationScene';
 import { C, accentForFraction } from '@/components/theme';
 import { AppText } from './AppText';
 import { Icon } from './Icon';
@@ -182,8 +182,6 @@ interface JourneyProps {
   now: number;
   /** elapsed / planned bulk, uncapped (drives the phase + accent). */
   fraction: number;
-  /** True during the autolyse rest — swaps the phase copy. */
-  autolyse?: boolean;
 }
 
 export function Journey({
@@ -199,10 +197,9 @@ export function Journey({
   targetStep,
   now,
   fraction,
-  autolyse = false,
 }: JourneyProps) {
   const phaseIdx = bulkPhaseIndex(fraction);
-  const copy = autolyse ? AUTOLYSE_COPY : PHASE_SCRIPT[phaseIdx];
+  const copy = PHASE_SCRIPT[phaseIdx];
   const accent = accentForFraction(fraction);
   const targetEndTs = startTs + targetMinutes * 60000;
   const elapsedMinutes = (now - startTs) / 60000;
@@ -286,82 +283,72 @@ export function Journey({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
           <BreathingDot color={accent} />
           <AppText role="label" color={accent} numberOfLines={1} style={{ flexShrink: 1 }}>
-            {autolyse
-              ? narrow
-                ? copy.title
-                : `Pre-ferment · ${copy.title}`
-              : narrow
-                ? copy.title
-                : `${phaseIdx + 1}/5 · ${copy.title}`}
+            {narrow ? copy.title : `${phaseIdx + 1}/5 · ${copy.title}`}
           </AppText>
         </View>
-        {!autolyse && (
-          <Squish
-            onPress={toggleEditTarget}
-            haptic="light"
-            hitSlop={6}
-            accessibilityLabel={`Bulk lands about ${formatClock(targetEndTs)}. Tap to adjust the planned length.`}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              backgroundColor: editTarget ? C.accentSoft : C.parchment2,
-              borderRadius: 999,
-              paddingVertical: 6,
-              paddingHorizontal: 11,
-            }}>
-            <Icon name="clock" size={12} color={editTarget ? C.accent : C.textMuted} />
-            <AppText
-              role="caption"
-              color={editTarget ? C.accent : C.textMuted}
-              style={{ fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-              {narrow ? '' : 'lands '}~{formatClock(targetEndTs)}
-            </AppText>
-          </Squish>
-        )}
+        <Squish
+          onPress={toggleEditTarget}
+          haptic="light"
+          hitSlop={6}
+          accessibilityLabel={`Bulk lands about ${formatClock(targetEndTs)}. Tap to adjust the planned length.`}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: editTarget ? C.accentSoft : C.parchment2,
+            borderRadius: 999,
+            paddingVertical: 6,
+            paddingHorizontal: 11,
+          }}>
+          <Icon name="clock" size={12} color={editTarget ? C.accent : C.textMuted} />
+          <AppText
+            role="caption"
+            color={editTarget ? C.accent : C.textMuted}
+            style={{ fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+            {narrow ? '' : 'lands '}~{formatClock(targetEndTs)}
+          </AppText>
+        </Squish>
       </View>
 
       {/* whole-bulk progress with fold notches */}
-      {!autolyse && (
-        <View style={{ marginBottom: 10 }}>
-          <View style={{ width: '100%', height: 12, borderRadius: 6, backgroundColor: C.chip, overflow: 'hidden' }}>
+      <View style={{ marginBottom: 10 }}>
+        <View style={{ width: '100%', height: 12, borderRadius: 6, backgroundColor: C.chip, overflow: 'hidden' }}>
+          <View
+            style={{
+              width: `${progress * 100}%`,
+              height: '100%',
+              borderRadius: 6,
+              backgroundColor: overdue ? C.ember : accent,
+            }}
+          />
+          {notches.map((frac, i) => (
             <View
+              key={i}
               style={{
-                width: `${progress * 100}%`,
-                height: '100%',
-                borderRadius: 6,
-                backgroundColor: overdue ? C.ember : accent,
+                position: 'absolute',
+                left: `${frac * 100}%`,
+                top: 2,
+                bottom: 2,
+                width: 2,
+                borderRadius: 1,
+                backgroundColor: C.bg,
+                opacity: 0.85,
               }}
             />
-            {notches.map((frac, i) => (
-              <View
-                key={i}
-                style={{
-                  position: 'absolute',
-                  left: `${frac * 100}%`,
-                  top: 2,
-                  bottom: 2,
-                  width: 2,
-                  borderRadius: 1,
-                  backgroundColor: C.bg,
-                  opacity: 0.85,
-                }}
-              />
-            ))}
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 }}>
-            <AppText role="caption">{formatMinutes(Math.floor(elapsedMinutes))} elapsed</AppText>
-            <AppText role="caption" color={overdue ? C.ember : C.textDim}>
-              {overdue
-                ? `${formatMinutes(Math.ceil(elapsedMinutes - targetMinutes))} past plan`
-                : `${formatMinutes(Math.ceil(targetMinutes - elapsedMinutes))} to go`}
-            </AppText>
-          </View>
+          ))}
         </View>
-      )}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 7 }}>
+          <AppText role="caption">{formatMinutes(Math.floor(elapsedMinutes))} elapsed</AppText>
+          <AppText role="caption" color={overdue ? C.ember : C.textDim}>
+            {overdue
+              ? `${formatMinutes(Math.ceil(elapsedMinutes - targetMinutes))} past plan`
+              : `${formatMinutes(Math.ceil(targetMinutes - elapsedMinutes))} to go`}
+          </AppText>
+        </View>
+      </View>
 
       {/* planned-bulk ruler: revealed by the "lands ~" chip; re-flows the ETA */}
-      {!autolyse && editTarget && (
+      {editTarget && (
         <View style={{ marginBottom: 12 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <AppText role="label">Planned bulk</AppText>
@@ -385,47 +372,45 @@ export function Journey({
       <PhaseWords copy={copy} expanded={scienceOpen} onToggle={() => setScienceOpen((o) => !o)} />
 
       {/* milestone timeline */}
-      {!autolyse && (
-        <View style={{ marginTop: 10 }}>
-          {rows.map((row, i) => (
-            <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-              <View style={{ alignItems: 'center', width: 20 }}>
-                <View
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: 5,
-                    marginTop: 4,
-                    backgroundColor: row.state === 'done' ? accent : 'transparent',
-                    borderWidth: 1.5,
-                    borderColor: dotColor(row.state),
-                  }}
-                />
-                {i < rows.length - 1 && (
-                  <View style={{ width: 1.5, flex: 1, minHeight: 8, backgroundColor: C.cardBorder, marginVertical: 2 }} />
-                )}
-              </View>
-              <RowBody
-                row={row}
-                last={i === rows.length - 1}
-                onPress={row.summary ? () => setFoldsExpanded(true) : undefined}
+      <View style={{ marginTop: 10 }}>
+        {rows.map((row, i) => (
+          <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+            <View style={{ alignItems: 'center', width: 20 }}>
+              <View
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 5,
+                  marginTop: 4,
+                  backgroundColor: row.state === 'done' ? accent : 'transparent',
+                  borderWidth: 1.5,
+                  borderColor: dotColor(row.state),
+                }}
               />
+              {i < rows.length - 1 && (
+                <View style={{ width: 1.5, flex: 1, minHeight: 8, backgroundColor: C.cardBorder, marginVertical: 2 }} />
+              )}
             </View>
-          ))}
-          {doneFolds >= COLLAPSE_AFTER && foldsExpanded && (
-            <Squish
-              onPress={() => setFoldsExpanded(false)}
-              haptic="light"
-              hitSlop={6}
-              accessibilityLabel={`Collapse folds 1 to ${doneFolds}`}
-              style={{ alignSelf: 'flex-start', marginLeft: 30, paddingVertical: 4 }}>
-              <AppText role="caption" color={C.straw} style={{ fontWeight: '700' }}>
-                tidy up folds 1–{doneFolds}
-              </AppText>
-            </Squish>
-          )}
-        </View>
-      )}
+            <RowBody
+              row={row}
+              last={i === rows.length - 1}
+              onPress={row.summary ? () => setFoldsExpanded(true) : undefined}
+            />
+          </View>
+        ))}
+        {doneFolds >= COLLAPSE_AFTER && foldsExpanded && (
+          <Squish
+            onPress={() => setFoldsExpanded(false)}
+            haptic="light"
+            hitSlop={6}
+            accessibilityLabel={`Collapse folds 1 to ${doneFolds}`}
+            style={{ alignSelf: 'flex-start', marginLeft: 30, paddingVertical: 4 }}>
+            <AppText role="caption" color={C.straw} style={{ fontWeight: '700' }}>
+              tidy up folds 1–{doneFolds}
+            </AppText>
+          </Squish>
+        )}
+      </View>
     </View>
   );
 }

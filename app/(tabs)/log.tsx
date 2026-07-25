@@ -15,6 +15,7 @@ import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { DoughButton } from '@/components/ui/DoughButton';
+import { EmptyShelf } from '@/components/ui/EmptyShelf';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FoldHud } from '@/components/ui/FoldHud';
 import { Gauge } from '@/components/ui/Gauge';
@@ -451,7 +452,7 @@ export default function ShelfScreen() {
 
           {bakeLogs.length === 0 ? (
             <EmptyState
-              icon="shelf"
+              illustration={<EmptyShelf />}
               title="Your shelf is waiting for its first loaf."
               body="Finish a bulk ferment and log how the crumb turned out — scan it with a photo and it lives here, crust and all."
               actionLabel="Start a bake"

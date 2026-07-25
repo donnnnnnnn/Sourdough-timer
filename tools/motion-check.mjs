@@ -70,6 +70,13 @@ async function run(reducedMotion) {
     console.log('active check skipped:', e.message.slice(0, 120));
   }
 
+  // Shelf empty state: the EmptyShelf bubble drifts.
+  await page.goto(BASE + '/log', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(2000);
+  const shelfA = await page.screenshot();
+  await page.waitForTimeout(GAP_MS);
+  out.shelf = diffFraction(shelfA, await page.screenshot());
+
   await ctx.close();
   return out;
 }
@@ -80,6 +87,6 @@ await browser.close();
 
 const pct = (v) => (v === undefined ? '   n/a' : `${(v * 100).toFixed(2)}%`.padStart(7));
 console.log('screen        normal   reduced');
-for (const key of ['idle', 'active']) {
+for (const key of ['idle', 'active', 'shelf']) {
   console.log(`${key.padEnd(12)} ${pct(normal[key])}  ${pct(reduced[key])}`);
 }

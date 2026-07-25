@@ -5,7 +5,7 @@
  * re-flows the ETA. The Flighty pattern, for dough.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import { Animated, Easing, View, useWindowDimensions } from 'react-native';
 import { AUTOLYSE_COPY, PHASE_SCRIPT, bulkPhaseIndex, type PhaseCopy } from '@/components/FermentationScene';
 import { C, accentForFraction } from '@/components/theme';
 import { AppText } from './AppText';
@@ -122,6 +122,51 @@ function PhaseWords({ copy, expanded, onToggle }: { copy: PhaseCopy; expanded: b
 
 type MilestoneState = 'done' | 'due' | 'future';
 
+/** Recorded folds fold away into one row once this many are in. */
+const COLLAPSE_AFTER = 3;
+/** Below this window width the header sheds words to keep the phase name whole. */
+const NARROW_W = 360;
+/** How long the planned-bulk ruler lingers after the last detent. */
+const RULER_IDLE_MS = 3200;
+
+type Row = { label: string; time: string; state: MilestoneState; summary?: boolean };
+
+/** Label + time for one milestone; tappable only for the collapsed-folds summary. */
+function RowBody({ row, last, onPress }: { row: Row; last: boolean; onPress?: () => void }) {
+  const body = (
+    <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+        <AppText
+          role="body"
+          numberOfLines={1}
+          color={row.state === 'future' ? C.textMuted : C.text}
+          style={{ fontSize: 14.5, fontWeight: row.state === 'due' ? '700' : '500', flexShrink: 1 }}>
+          {row.label}
+          {row.state === 'due' ? ' — due' : ''}
+        </AppText>
+        {row.summary && <Icon name="check" size={12} color={C.straw} />}
+      </View>
+      <AppText role="body" color={row.state === 'due' ? C.ember : C.textDim} style={{ fontVariant: ['tabular-nums'] }}>
+        {row.time}
+      </AppText>
+    </View>
+  );
+
+  const frame = { flex: 1, paddingBottom: last ? 0 : 8, marginLeft: 10 };
+  if (!onPress) return <View style={[frame, { flexDirection: 'row' }]}>{body}</View>;
+  return (
+    <View style={frame}>
+      <Squish
+        onPress={onPress}
+        haptic="light"
+        accessibilityLabel={`${row.label} recorded, last at ${row.time}. Show each one.`}
+        style={{ flexDirection: 'row' }}>
+        {body}
+      </Squish>
+    </View>
+  );
+}
+
 interface JourneyProps {
   startTs: number;
   foldTimestamps: number[];
@@ -164,16 +209,54 @@ export function Journey({
   const overdue = elapsedMinutes > targetMinutes;
   const [scienceOpen, setScienceOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(false);
+  const [foldsExpanded, setFoldsExpanded] = useState(false);
+  // On a 320pt iPhone SE the header ran out of room and truncated the phase
+  // name to "3/5 · THE…" — losing the one word that says where the dough is.
+  // The ordinal and the word "lands" are the expendable parts, so they go
+  // first and the name stays whole.
+  const narrow = useWindowDimensions().width < NARROW_W;
+
+  // The ruler is a peek, not a mode: once the baker stops moving it, it puts
+  // itself away rather than sitting open for the rest of the bake.
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearIdle = () => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = null;
+  };
+  useEffect(() => clearIdle, []);
+  const changeTarget = (minutes: number) => {
+    onChangeTarget(minutes);
+    clearIdle();
+    idleTimer.current = setTimeout(() => setEditTarget(false), RULER_IDLE_MS);
+  };
+  const toggleEditTarget = () => {
+    clearIdle();
+    setEditTarget((o) => !o);
+  };
 
   // Milestone rows: mixed-in start, each fold (actual once recorded, due
   // until then), shaping at the planned end.
-  const foldRows = Math.max(plannedFolds, foldTimestamps.length);
-  const rows: { label: string; time: string; state: MilestoneState }[] = [
-    { label: 'Levain mixed in', time: formatClock(startTs), state: 'done' },
-  ];
-  for (let i = 0; i < foldRows; i++) {
-    const done = i < foldTimestamps.length;
-    const stepsAhead = i - foldTimestamps.length;
+  //
+  // A 12-fold plan would otherwise be a 14-row wall, most of it history. Once
+  // three folds are recorded they collapse into a single row — what's next
+  // matters more mid-bake than what's done — and the row expands on tap so
+  // the times are never actually lost.
+  const doneFolds = foldTimestamps.length;
+  const foldRows = Math.max(plannedFolds, doneFolds);
+  const collapsed = doneFolds >= COLLAPSE_AFTER && !foldsExpanded;
+
+  const rows: Row[] = [{ label: 'Levain mixed in', time: formatClock(startTs), state: 'done' }];
+  if (collapsed) {
+    rows.push({
+      label: `Folds 1–${doneFolds}`,
+      time: formatClock(foldTimestamps[doneFolds - 1]),
+      state: 'done',
+      summary: true,
+    });
+  }
+  for (let i = collapsed ? doneFolds : 0; i < foldRows; i++) {
+    const done = i < doneFolds;
+    const stepsAhead = i - doneFolds;
     const due = (nextFoldDueTimestamp ?? startTs + intervalMinutes * 60000) + stepsAhead * intervalMinutes * 60000;
     rows.push({
       label: `Fold ${i + 1}`,
@@ -203,12 +286,18 @@ export function Journey({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
           <BreathingDot color={accent} />
           <AppText role="label" color={accent} numberOfLines={1} style={{ flexShrink: 1 }}>
-            {autolyse ? `Pre-ferment · ${copy.title}` : `${phaseIdx + 1}/5 · ${copy.title}`}
+            {autolyse
+              ? narrow
+                ? copy.title
+                : `Pre-ferment · ${copy.title}`
+              : narrow
+                ? copy.title
+                : `${phaseIdx + 1}/5 · ${copy.title}`}
           </AppText>
         </View>
         {!autolyse && (
           <Squish
-            onPress={() => setEditTarget((o) => !o)}
+            onPress={toggleEditTarget}
             haptic="light"
             hitSlop={6}
             accessibilityLabel={`Bulk lands about ${formatClock(targetEndTs)}. Tap to adjust the planned length.`}
@@ -226,7 +315,7 @@ export function Journey({
               role="caption"
               color={editTarget ? C.accent : C.textMuted}
               style={{ fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-              lands ~{formatClock(targetEndTs)}
+              {narrow ? '' : 'lands '}~{formatClock(targetEndTs)}
             </AppText>
           </Squish>
         )}
@@ -286,7 +375,7 @@ export function Journey({
             max={targetMax}
             step={targetStep}
             majorEvery={4}
-            onChange={onChangeTarget}
+            onChange={changeTarget}
             format={(v) => formatMinutes(v)}
             accessibilityLabel="Planned bulk length"
           />
@@ -316,27 +405,25 @@ export function Journey({
                   <View style={{ width: 1.5, flex: 1, minHeight: 8, backgroundColor: C.cardBorder, marginVertical: 2 }} />
                 )}
               </View>
-              <View
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                  paddingBottom: i < rows.length - 1 ? 8 : 0,
-                  marginLeft: 10,
-                }}>
-                <AppText
-                  role="body"
-                  color={row.state === 'future' ? C.textMuted : C.text}
-                  style={{ fontSize: 14.5, fontWeight: row.state === 'due' ? '700' : '500' }}>
-                  {row.label}
-                  {row.state === 'due' ? ' — due' : ''}
-                </AppText>
-                <AppText role="body" color={row.state === 'due' ? C.ember : C.textDim} style={{ fontVariant: ['tabular-nums'] }}>
-                  {row.time}
-                </AppText>
-              </View>
+              <RowBody
+                row={row}
+                last={i === rows.length - 1}
+                onPress={row.summary ? () => setFoldsExpanded(true) : undefined}
+              />
             </View>
           ))}
+          {doneFolds >= COLLAPSE_AFTER && foldsExpanded && (
+            <Squish
+              onPress={() => setFoldsExpanded(false)}
+              haptic="light"
+              hitSlop={6}
+              accessibilityLabel={`Collapse folds 1 to ${doneFolds}`}
+              style={{ alignSelf: 'flex-start', marginLeft: 30, paddingVertical: 4 }}>
+              <AppText role="caption" color={C.straw} style={{ fontWeight: '700' }}>
+                tidy up folds 1–{doneFolds}
+              </AppText>
+            </Squish>
+          )}
         </View>
       )}
     </View>

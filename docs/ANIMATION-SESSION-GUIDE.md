@@ -148,6 +148,32 @@ Slow recordings share one sine/cosine pair per chain for center placement
 and use an extra pair only for an angled split rod. The same rotations
 are recorded with new angles. Draw and blur counts stay fixed on replay.
 
+### `grain` — depth in amber cells
+
+Watch the flecks just inside a large gold cell. Larger flecks catch a
+paler light and slide slightly against smaller ones as the cell breathes.
+Layout caches directions and eight signed depth values per cell using
+the existing seeded samples. One shared tilt per cell moves each grain by
+at most 9% of the cell radius. There is no per-grain trigonometry during
+recording. The original dot count, sizes, alpha cutoff, blur passes and
+replay draw counts are unchanged. The motion is an optical effect only.
+
+### Local drawing check
+
+CanvasKit, 411 × 760, default inputs without folds, 7.5 seconds into the
+animation. Counts include one slow and one fast pass, excluding cards.
+
+| Bulk | Original | film alone | bend alone | grain alone |
+|------|---------:|-----------:|-----------:|------------:|
+| 50% | 458 | 447 | 458 | 458 |
+| 85% | 418 | 414 | 418 | 418 |
+| 97% | 302 | 299 | 302 | 302 |
+
+With all three off, warmed-up frames matched `47da490` at these points
+and at 0% and 6%. All eight switch combinations also rendered at 85% and
+97% with both the default settings and gradient rings/glows, stacked
+strands and culling off. This check does not measure Android frame pacing.
+
 ---
 
 ## Build #26 — where the frame time actually goes (September 2026)

@@ -239,6 +239,7 @@ let RING_GRAD = false; // ring(): gradient-annulus substitution instead of MaskF
 let STRAND_STACK = false; // drawStrand(): 3 stacked strokes instead of MaskFilter
 let BUBBLE_FILM = false;
 let LAB_BEND = false;
+let GRAIN_DEPTH = false;
 let A_FLOOR = 0.002; // dot/halo/ring skip threshold (cull flag raises it)
 let ORB_FLOOR = 0; // glowOrb both-channels skip threshold
 function syncPerfMirrors() {
@@ -248,6 +249,7 @@ function syncPerfMirrors() {
   STRAND_STACK = f.strand === 'stack';
   BUBBLE_FILM = f.film;
   LAB_BEND = f.bend;
+  GRAIN_DEPTH = f.grain;
   A_FLOOR = f.cull ? 0.012 : 0.002;
   ORB_FLOOR = f.cull ? 0.008 : 0;
 }
@@ -565,11 +567,11 @@ interface YeastCell {
   rotSpeed: number;
   scars: { a: number; d: number }[];
   siblings: { a: number; d: number; r: number }[];
-  /** Cytoplasm grain constants (angle, dist as fraction of r, radius, alpha
+  /** Cytoplasm grain constants (direction, dist as fraction of r, radius, alpha
    * roll) — precomputed so the draw loop doesn't allocate a seeded RNG
-   * closure per cell per frame. Values are byte-identical to what the old
-   * per-frame mulberry32(idx*17+131) stream produced. */
-  grains: { ga: number; gdFrac: number; gr: number; gaMul: number }[];
+   * closure per cell per frame. Keep the original seeded samples. */
+  grains: { ux: number; uy: number; gdFrac: number; gr: number; gaMul: number }[];
+  grainXYZ: Float32Array; // alternative positions in cell space, one triple per grain
 }
 interface LabChain {
   x: number;
@@ -728,17 +730,29 @@ function buildYeast(st: DoughState, W: number, H: number): YeastCell[] {
     }
     // Grain constants, consumed from the SAME seeded stream and in the SAME
     // order as the old per-frame code (ga, gd, size, alpha per grain), so the
-    // rendered grains are pixel-identical. 8 = the max the live count
+    // default grains are pixel-identical. 8 = the max the live count
     // formula (5 + floor(bright·twinkle·3)) can ever request.
     const grng = mulberry32(i * 17 + 131);
-    const grains: { ga: number; gdFrac: number; gr: number; gaMul: number }[] = [];
+    const grains: YeastCell['grains'] = [];
+    const grainXYZ = new Float32Array(8 * 3);
     for (let gi = 0; gi < 8; gi++) {
+      const angle = grng() * TAU;
+      const distanceRoll = grng();
+      const sizeRoll = grng();
       grains.push({
-        ga: grng() * TAU,
-        gdFrac: grng() * 0.68,
-        gr: lerp(0.5, 1.3, grng()),
+        ux: Math.cos(angle),
+        uy: Math.sin(angle),
+        gdFrac: distanceRoll * 0.68,
+        gr: lerp(0.5, 1.3, sizeRoll),
         gaMul: grng(),
       });
+      // Spread the depth variant around the bright center. Golden-angle
+      // spacing with seeded jitter keeps even a five-grain subset scattered.
+      const azimuth = (gi + i) * 2.39996323 + angle * 0.18;
+      const radius = lerp(0.32, 0.68, distanceRoll);
+      grainXYZ[3 * gi] = Math.cos(azimuth) * radius;
+      grainXYZ[3 * gi + 1] = Math.sin(azimuth) * radius;
+      grainXYZ[3 * gi + 2] = 2 * sizeRoll - 1; // far (-1) to near (+1)
     }
     cells.push({
       x,
@@ -757,6 +771,7 @@ function buildYeast(st: DoughState, W: number, H: number): YeastCell[] {
       scars,
       siblings,
       grains,
+      grainXYZ,
     });
   }
   return cells;
@@ -1118,10 +1133,22 @@ function drawYeast(canvas: any, layout: SceneLayout, st: DoughState, time: numbe
     // look. Constants precomputed in buildYeast (this loop used to allocate a
     // seeded-RNG closure per cell per frame).
     const grainN = Math.min(cell.grains.length, 5 + Math.floor(bright * 3));
+    // Reuse the ±5% breathing wave for a small tilt. With depth enabled
+    // the centers sit at .32–.68r before projection, at most .77r after.
+    const tiltShift = (s - 1) * 1.8;
+    const xyz = cell.grainXYZ;
     for (let gi = 0; gi < grainN; gi++) {
       const g = cell.grains[gi];
-      const gd = g.gdFrac * r;
-      dot(canvas, Math.cos(g.ga) * gd, Math.sin(g.ga) * gd, g.gr, P.amberCore, 0.16 * bright * g.gaMul);
+      const alpha = 0.16 * bright * g.gaMul;
+      if (GRAIN_DEPTH) {
+        const k = 3 * gi;
+        const depth = xyz[k + 2];
+        const gx = (xyz[k] + depth * tiltShift) * r;
+        dot(canvas, gx, xyz[k + 1] * r, g.gr, depth > 0 ? P.whiteHot : P.amberCore, alpha);
+      } else {
+        const gd = g.gdFrac * r;
+        dot(canvas, g.ux * gd, g.uy * gd, g.gr, P.amberCore, alpha);
+      }
     }
 
     // Ring-shaped bud scars from past divisions

@@ -222,6 +222,12 @@ export function PerfHud() {
             onPress={() => setPerfFlags({ bend: !flags.bend })}
           />
           <Chip
+            label="grain"
+            value={flags.grain ? 'on' : 'off'}
+            accent={flags.grain}
+            onPress={() => setPerfFlags({ grain: !flags.grain })}
+          />
+          <Chip
             label="sim"
             value={flags.demoProgress === null ? 'live' : `bulk ${Math.round(flags.demoProgress * 100)}%`}
             accent={flags.demoProgress !== null}

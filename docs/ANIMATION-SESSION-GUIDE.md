@@ -111,6 +111,7 @@ Chips (each flips a `perfFlags` value live, no rebuild):
 | `pane` | react / direct | (build #26) Glass pane pipeline: declarative Canvas vs JS-recorded picture + SkiaPictureView (the scene's own trick). Pixel-identical IF the blur renders; auto-falls back on a throw. |
 | `pane res` | 100% / 50% | (build #26) Pane surface backing resolution. Blurred content only, so visually identical; 4× fewer pixels per pane op. |
 | `glass` | on / plain | (build #26) DIAGNOSTIC: `plain` = panes skip blur + replay. Splits the frame cost between panes and scene in one tap. |
+| `scope` | off / on | Magnified darkfield scene. Off keeps the original scene and its film, bend and grain experiments. |
 | `sim` | live / bulk 85% / bulk 97% | Forces the scene to a late-bulk cast immediately — test the worst case without a 5-hour bake. Also un-dims the idle field while active. |
 
 The `sim` chip only affects the SCENE (organism density/progress feeding
@@ -173,6 +174,70 @@ With all three off, warmed-up frames matched `47da490` at these points
 and at 0% and 6%. All eight switch combinations also rendered at 85% and
 97% with both the default settings and gradient rings/glows, stacked
 strands and culling off. This check does not measure Android frame pacing.
+
+---
+
+## Astra round 2 — `scope` (off by default)
+
+Long-press **· perf ·**, choose **sim bulk 85%**, then tap **scope**.
+Watch the gold cells come into focus, the violet chains flex, and the
+bright edge of the large bubble move past its neighbors. At 97% the
+gluten has pulled apart and fewer buds remain. Check 85% and 97% with
+scope off → on → off, both still and scrolling. Keep the other chips
+fixed. Check the first tap separately, then compare fps, worst ms,
+late/s, hitch/s and JS work at similar panes/s after three seconds.
+
+### How it draws
+
+- `components/scopeScene.ts` builds a stable field when enabled or resized.
+  Typed arrays hold the poses, grain offsets, seeded random walk and
+  bubble scratch space. The same layout follows each progress step.
+  Nine mother cells and up to four buds fit at peak. The size estimates
+  follow the round 2 brief and carry verification notes in the source.
+  Only the README was available in `docs/references/`. The timing and
+  motion are art choices. The scene only reads the existing dough state.
+- The slow picture carries wheat starch, gluten, yeast and most rods.
+  Strength and wall integrity control the film, damage retracts the two
+  halves of each span and available sugar reveals chipped starch rims.
+  Activity and fermentation control yeast and buds. Acidity and activity
+  control rod density. Fine cell texture and fibres use prebuilt paths.
+- Every fast picture adds swimming rods and gas pockets. Both passes
+  sample the same gas-driven radii to displace nearby organisms. The
+  final circular vignette darkens the edges with source-over blending.
+  Idle mode adds one black wash. Glass panes replay the published picture
+  as before. Reduce Motion uses the existing 7.5 s still.
+- A signed depth changes size and drift speed. The focus sweeps over
+  roughly 11 seconds, mixing sharp and diffuse gradient profiles. This
+  costs up to two body draws per object. The largest bubbles include
+  a violet edge in the same shader. The scene reuses one scratch paint,
+  cached gradients and paths, without mask filters or recorded blur.
+  The original scene's glow, strand, ring, cull, film, bend and grain
+  settings still apply when scope is off.
+
+### CanvasKit check
+
+Run `node tools/scope-check.cjs --sweep` from the repository root.
+It replays both recorded layers on black, checks the [six stills](animation-ideas/scope/)
+and counts primitive draws. Use `--write` to regenerate the PNGs.
+The field is 390 × 844 pt at 2×, with default inputs, no folds and
+default chips except scope. These totals include both full passes and
+exclude the picture wrapper and glass panes.
+
+| Bulk | Time (s) | Original | Scope |
+|------|---------:|---------:|------:|
+| 6%   | 0   | 125 | 159 |
+| 40%  | 0   | 449 | 290 |
+| 85%  | 0   | 416 | 292 |
+| 85%  | 0.5 | 416 | 294 |
+| 85%  | 1   | 416 | 306 |
+| 97%  | 0   | 301 | 271 |
+
+Across 1,800 samples per stage (one minute at 30 samples/s), 85% ranged
+from 393–420 draws in the original and 270–308 in scope. At 97% the
+ranges were 287–302 and 247–285. Early bulk costs more draws because the
+starch and film are already present. Large gradients cover more pixels
+and the texture paths contain many small contours. Pixel 9 measurements
+are still needed to assess frame pacing and glass readability.
 
 ---
 

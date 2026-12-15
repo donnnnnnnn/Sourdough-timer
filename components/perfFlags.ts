@@ -72,6 +72,7 @@
  *   film         Combine bubble fill and rim in one gradient, move the glint.
  *   bend         Align violet rods and split details to the chain curve.
  *   grain        Give existing amber specks depth as the cell rocks.
+ *   scope        Replace both organism layers with a magnified darkfield view.
  *   demoProgress null = live timer drives the scene. A number (0..1) forces
  *                the scene to that bulk progress so late-bulk performance can
  *                be tested in seconds without running a real 5-hour bulk.
@@ -98,6 +99,7 @@ export interface PerfFlags {
   film: boolean;
   bend: boolean;
   grain: boolean;
+  scope: boolean;
   demoProgress: number | null;
   hud: boolean;
 }
@@ -125,6 +127,7 @@ const DEFAULTS: PerfFlags = {
   film: false,
   bend: false,
   grain: false,
+  scope: false,
   demoProgress: null,
   hud: false,
 };

@@ -100,6 +100,7 @@ import {
   subscribePerfFlags,
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
+import { buildScope, drawScopeFast, drawScopeSlow, type Scope } from './scopeScene';
 
 /** Clock position the scene freezes at when Reduce Motion is on (seconds). */
 const STILL_FRAME_SEC = 7.5;
@@ -1600,7 +1601,7 @@ function nowMs(): number {
 
 interface SceneDrawState {
   st: DoughState;
-  layout: SceneLayout;
+  layout: SceneLayout | { scope: Scope };
   W: number;
   H: number;
   dim: number;
@@ -1610,7 +1611,7 @@ interface SceneDrawState {
 interface SlowPicCache {
   pic: SkPicture | null;
   st: DoughState | null;
-  layout: SceneLayout | null;
+  layout: SceneDrawState['layout'] | null;
   W: number;
   H: number;
   dim: number;
@@ -1636,9 +1637,10 @@ function recordScenePicture(sd: SceneDrawState, timeSec: number, cache: SlowPicC
     cache.flagsV !== flagsV;
   if (!cache.pic || depsChanged || frame % slowEvery === 0) {
     const { st, layout, W, H, dim } = sd;
-    cache.pic = createPicture((canvas) =>
-      drawSlowOrganisms(canvas, st, layout, W, H, timeSec, dim),
-    );
+    cache.pic = createPicture((canvas) => {
+      if ('scope' in layout) drawScopeSlow(canvas, layout.scope, st, timeSec);
+      else drawSlowOrganisms(canvas, st, layout, W, H, timeSec, dim);
+    });
     cache.st = sd.st;
     cache.layout = sd.layout;
     cache.W = sd.W;
@@ -1650,7 +1652,8 @@ function recordScenePicture(sd: SceneDrawState, timeSec: number, cache: SlowPicC
   const { st, layout, W, H, dim } = sd;
   return createPicture((canvas) => {
     canvas.drawPicture(slowPic);
-    drawFastOrganisms(canvas, st, layout, W, H, timeSec, dim);
+    if ('scope' in layout) drawScopeFast(canvas, layout.scope, st, timeSec, dim);
+    else drawFastOrganisms(canvas, st, layout, W, H, timeSec, dim);
   });
 }
 
@@ -1727,7 +1730,13 @@ export function SkiaFermentationScene({
   // Per-organism CONSTANTS (positions, seeds, poses, gluten topology, protease
   // attack targets) — computed ONCE per state/size, NOT per frame. This is the
   // main performance lever: the hot per-frame path only layers motion on top.
-  const layout = useMemo(() => buildLayout(st, W, H), [st, W, H]);
+  // Scope keeps the same specimen across progress steps. Its paths and
+  // particle tables depend only on size. Skip them entirely when it is off.
+  const scopeLayout = useMemo(
+    () => flags.scope ? { scope: buildScope(W, H) } : null,
+    [flags.scope, W, H],
+  );
+  const layout = useMemo(() => scopeLayout ?? buildLayout(st, W, H), [scopeLayout, st, W, H]);
 
   // Both renderer paths share one animation clock design (JS thread,
   // requestAnimationFrame, 60fps gate with a FRAME_MS−1 epsilon — the old
@@ -1775,6 +1784,10 @@ export function SkiaFermentationScene({
   // Both renderer paths honour it: the react path by setting timeSec once,
   // the direct path by recording a single still frame and then idling.
   const reducedMotion = useReducedMotion();
+  // The direct still has no next tick to pick up a scope or sim change.
+  // Keep these dependencies stable while the live clock is running.
+  const stillLayout = reducedMotion ? layout : null;
+  const stillState = reducedMotion ? st : null;
 
   // ── 'direct' path: record + hand to the native view, no React per frame ──
   useEffect(() => {
@@ -1835,7 +1848,7 @@ export function SkiaFermentationScene({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [direct, glassEnabled, reducedMotion]);
+  }, [direct, glassEnabled, reducedMotion, stillLayout, stillState]);
 
   // ── 'react' path: the build #22 pipeline, verbatim ──
   const [timeSec, setTimeSec] = useState(0);

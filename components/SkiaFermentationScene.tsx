@@ -237,6 +237,7 @@ const SCRATCH_PATH = Skia.Path.Make();
 let GLOW_GRAD = false; // halo(): gradient-disc substitution instead of MaskFilter
 let RING_GRAD = false; // ring(): gradient-annulus substitution instead of MaskFilter
 let STRAND_STACK = false; // drawStrand(): 3 stacked strokes instead of MaskFilter
+let BUBBLE_FILM = false;
 let A_FLOOR = 0.002; // dot/halo/ring skip threshold (cull flag raises it)
 let ORB_FLOOR = 0; // glowOrb both-channels skip threshold
 function syncPerfMirrors() {
@@ -244,6 +245,7 @@ function syncPerfMirrors() {
   GLOW_GRAD = f.glow === 'grad';
   RING_GRAD = f.ring === 'grad';
   STRAND_STACK = f.strand === 'stack';
+  BUBBLE_FILM = f.film;
   A_FLOOR = f.cull ? 0.012 : 0.002;
   ORB_FLOOR = f.cull ? 0.008 : 0;
 }
@@ -1360,6 +1362,26 @@ function drawAcetic(canvas: any, layout: SceneLayout, time: number) {
   }
 }
 
+// One fixed profile for the faint interior, narrow seam at 1r and bloom
+// out to 1.6r. Positions are fractions of the outer disc (1 / 1.6 = .625).
+// Keep the animated fade out of the shader so it never needs rebuilding.
+const FILM_SHADER = Skia.Shader.MakeRadialGradient(
+  GRAD_CENTER,
+  1,
+  [
+    ownedCol(P.gluten, 0.045),
+    ownedCol(P.gluten, 0.025),
+    ownedCol(P.glutenHot, 0.11),
+    ownedCol(P.glutenHot, 0.18),
+    ownedCol(P.whiteHot, 0.48),
+    ownedCol(P.glutenHot, 0.17),
+    ownedCol(P.gluten, 0.05),
+    ownedCol(P.gluten, 0),
+  ],
+  [0, 0.32, 0.5, 0.58, 0.625, 0.67, 0.81, 1],
+  TileMode.Clamp,
+);
+
 // CO₂ bubbles: inflate + rise with gasVolume; some pairs converge & coalesce.
 function drawBubbles(canvas: any, layout: SceneLayout, st: DoughState, W: number, H: number, time: number) {
   const gas = st.gasVolume;
@@ -1372,10 +1394,26 @@ function drawBubbles(canvas: any, layout: SceneLayout, st: DoughState, W: number
     const size = baseSize * bub.sizeMul * (0.6 + 0.4 * frac);
     // converge horizontally toward a partner column near the top (coalescence)
     const conv = bub.pairDX * smooth(0.4, 1.0, frac);
-    const x = bub.x0 + Math.sin(frac * TAU * bub.wobFreq + i) * bub.wobAmp + conv;
+    const wobble = Math.sin(frac * TAU * bub.wobFreq + i);
+    const x = bub.x0 + wobble * bub.wobAmp + conv;
     const y = H - 6 - frac * rise;
     const fade = Math.sin(clamp(frac, 0, 1) * Math.PI); // in then out
     if (fade < 0.03) continue;
+    if (BUBBLE_FILM) {
+      const p = additivePaint();
+      p.setShader(FILM_SHADER);
+      p.setAlphaf(fade);
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.scale(size * 1.6, size * 1.6);
+      canvas.drawCircle(0, 0, 1, p);
+      canvas.restore();
+      // Slide along the tangent to the upper-left rim with the existing sway.
+      const shift = wobble * 0.14;
+      dot(canvas, x - size * (0.55 + shift), y - size * (0.55 - shift),
+        Math.max(1.2, size * 0.18), P.whiteHot, 0.6 * fade);
+      continue;
+    }
     // faint interior fill so the bubble reads as a luminous gas cell, not a hoop
     glowOrb(canvas, x, y, size, P.gluten, P.gluten, 0.1 * fade, 0.05 * fade);
     ring(canvas, x, y, size, 1.5, P.glutenHot, 0.6 * fade, size * 0.28);

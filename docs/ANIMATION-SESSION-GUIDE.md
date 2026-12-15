@@ -118,6 +118,28 @@ pane refresh periods); the real timer, captions and cards stay live.
 
 ---
 
+## Astra’s microscope details (off by default)
+
+Long-press **· perf ·**, choose **sim bulk 85%** and compare each chip
+off → on → off with the other settings unchanged. Wait three seconds
+after each tap, then compare several windows at rest and while scrolling.
+Repeat at 97%. Watch for lower fps or higher worst ms, late/s, hitch/s
+and JS work (avg/max) with similar panes/s. Check the first tap separately.
+These are drawing costs. Pixel 9 frame times still need measuring.
+
+### `film` — bubble rim
+
+Look for a fine golden seam with a soft outer glow and a reflection
+rocking near the upper left edge. The fast layer scales one fixed radial
+gradient by bubble radius and fades it with the scratch paint. The existing
+wobble moves the white dot. Size, position, timing and fade stay on the
+original curves. Each visible bubble takes two draws instead of three,
+including on pane replay. The gradient covers a disc of radius 1.6 times
+the bubble radius. It replaces the fill and one masked stroke (or one
+gradient ring with `ring:grad`). Other rings still follow the ring chip.
+
+---
+
 ## Build #26 — where the frame time actually goes (September 2026)
 
 Everything below was read straight out of the library source in

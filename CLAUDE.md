@@ -57,7 +57,10 @@ failure can never crash the app. It is JS-thread-driven (requestAnimationFrame
 draw functions — the worklets Babel plugin breaks function hoisting and the
 forward-referenced helpers get captured as `undefined` (this crashed every
 build for a day; full story in `docs/SKIA-HANDOFF.md`). A UI-thread variant
-is parked on `claude/skia-ui-thread`.
+is parked on `claude/skia-ui-thread`. Before touching animation performance
+read `docs/ANIMATION-SESSION-GUIDE.md` — in particular § "Build #26": RN
+Skia renders every view on the Android main thread (which also drives the
+JS rAF clock), and MaskFilter blur on strokes/paths is the expensive draw.
 
 ## Commands
 

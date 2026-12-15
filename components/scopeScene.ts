@@ -291,24 +291,59 @@ function stage(c: SkCanvas, s: Scope, t: number) {
   c.translate(-195, -422);
 }
 
+// Rotate the stretch axis as a wave crosses the field. The two directions
+// alternately pull and relax. Only the thin wall moves relative to the
+// organisms — the stage drift above still carries the entire specimen.
+type Patch = Scope['foam']['groups'][number];
+function stretch(c: SkCanvas, patch: Patch) {
+  const m = patch.motion;
+  c.save();
+  c.translate(patch.x, patch.y);
+  c.rotate(m[0], 0, 0);
+  c.scale(1 + m[1], 1 + m[2]);
+  c.rotate(-m[0], 0, 0);
+  c.translate(-patch.x, -patch.y);
+}
+
 function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const o = s.optics, f = s.foam;
-  const shimmer = 0.91 + 0.045 * noise(s.walk, 47 + t * 1.3);
+  const wave = t * 1.24 + 0.36 * noise(s.walk, 725 + t * 0.55);
+  const strength = 0.55 + 0.45 * f.pressure;
   c.drawPath(f.film, ink(o, o.film, 0.85 + st.glutenStrength * 0.15));
-  c.drawPath(f.fibres, ink(o, o.fibre, 0.39 + st.glutenStrength * 0.09));
-  c.drawPath(f.cells, ink(o, o.gas, 1, true));
+  for (let i = 0; i < f.groups.length; i++) {
+    const g = f.groups[i], m = g.motion;
+    const phase = wave - 0.008 * g.y - 0.005 * g.x;
+    const sway = noise(s.walk, 83 * i + 47 + t * 0.74);
+    const pull = strength * (0.014 * sin(phase + 0.3 * sway) + 0.004 * sin(2.1 * phase + i));
+    const swell = strength * 0.005 * cos(phase * 0.68 + i);
+    m[0] = 21 * phase + 13 * sway + 17 * i;
+    m[1] = swell + pull;
+    m[2] = swell - pull;
+    m[3] = 0.91 + 0.055 * cos(phase * 2 - 0.35) + 0.025 * sway;
+    stretch(c, g);
+    c.drawPath(g.fibres, ink(o, o.fibre, 0.39 + st.glutenStrength * 0.09));
+    c.restore();
+  }
+  // All fibres go underneath all cavities. Reuse the exact same motion for
+  // the fill, its thin refractive rim and the travelling light on the rim.
   const pen = o.paint;
-  pen.setStyle(PaintStyle.Stroke);
-  pen.setStrokeWidth(12);
-  c.drawPath(f.cells, ink(o, o.fringe, 0.046));
-  pen.setStrokeWidth(6);
-  c.drawPath(f.cells, ink(o, o.fringe, 0.10 * shimmer));
-  pen.setStrokeWidth(2.7);
-  c.drawPath(f.cells, ink(o, o.fringe, 0.32 * shimmer));
-  pen.setStrokeWidth(1.18);
-  c.drawPath(f.cells, ink(o, o.rim, shimmer));
-  pen.setStyle(PaintStyle.Fill);
-  c.drawPath(f.light, ink(o, o.rim, 0.79 * shimmer));
+  for (let i = 0; i < f.groups.length; i++) {
+    const g = f.groups[i], shimmer = g.motion[3];
+    stretch(c, g);
+    c.drawPath(g.cells, ink(o, o.gas, 1, true));
+    pen.setStyle(PaintStyle.Stroke);
+    pen.setStrokeWidth(12);
+    c.drawPath(g.cells, ink(o, o.fringe, 0.046));
+    pen.setStrokeWidth(6);
+    c.drawPath(g.cells, ink(o, o.fringe, 0.10 * shimmer));
+    pen.setStrokeWidth(2.7);
+    c.drawPath(g.cells, ink(o, o.fringe, 0.32 * shimmer));
+    pen.setStrokeWidth(1.18);
+    c.drawPath(g.cells, ink(o, o.rim, shimmer));
+    pen.setStyle(PaintStyle.Fill);
+    c.drawPath(g.light, ink(o, o.rim, 0.79 * shimmer));
+    c.restore();
+  }
 }
 
 function rim(c: SkCanvas, o: Optics, shader: SkShader, alpha: number) {

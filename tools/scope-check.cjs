@@ -31,7 +31,8 @@ function load(file, deps = {}, extra = '') {
 // Undo the common stage transform to sample in the gas path's coordinates.
 function checkPlacement(C, scope, field, dough) {
   const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
-  let inverse, gas, checks = 0;
+  let inverse, groups, checks = 0;
+  const transforms = new Map();
   const probe = {
     save: () => c.save(), restore: () => c.restore(),
     rotate: a => c.rotate(a, 0, 0), scale: (x, y) => c.scale(x, y),
@@ -39,7 +40,12 @@ function checkPlacement(C, scope, field, dough) {
       c.translate(x, y);
       if (c.getSaveCount() === 2) inverse = M.invert(c.getTotalMatrix());
     },
-    drawPath() {},
+    drawPath(path) {
+      // Capture each gas fill in stage space, including its local stretch.
+      if (groups.some(g => g.cells === path)) {
+        transforms.set(path, M.invert(M.multiply(inverse, c.getTotalMatrix())));
+      }
+    },
     drawCircle(x, y, radius) {
       // The 154, 180 and 220 discs include optical halos. Probe the body
       // at radius 100 for starch and yeast, or the capsule for a rod.
@@ -50,9 +56,15 @@ function checkPlacement(C, scope, field, dough) {
         if (radius === 220) points.push(30 * dx + 70 * Math.sign(dx), 89 * dy);
         else points.push(100 * dx, 100 * dy);
       }
-      const mapped = M.mapPoints(M.multiply(inverse, c.getTotalMatrix()), points);
-      for (let j = 0; j < points.length; j += 2) {
-        assert(!gas.contains(mapped[j], mapped[j + 1]), 'gas overlaps body at ' + mapped.slice(0, 2));
+      const body = M.multiply(inverse, c.getTotalMatrix());
+      for (const { cells } of groups) {
+        const matrix = M.multiply(transforms.get(cells), body);
+        const mapped = M.mapPoints(matrix, points.slice());
+        for (let j = 0; j < points.length; j += 2) {
+          if (cells.contains(mapped[j], mapped[j + 1])) {
+            assert.fail('gas overlaps body at ' + mapped.slice(0, 2));
+          }
+        }
       }
       checks++;
     },
@@ -60,10 +72,21 @@ function checkPlacement(C, scope, field, dough) {
   for (const progress of [0.55, 0.85, 0.97]) {
     const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
     const specimen = scope.layoutScope(field, st);
-    gas = specimen.foam.cells;
+    groups = specimen.foam.groups;
+    transforms.clear();
+    let initial;
     for (let frame = 0; frame < 300; frame++) {
       scope.drawScopeSlow(probe, specimen, st, frame / 5);
       scope.drawScopeFast(probe, specimen, st, frame / 5, 1);
+      if (!frame) initial = [...transforms.values()];
+      if (frame === 10) {
+        const moved = [...transforms.values()];
+        assert.equal(moved.length, groups.length);
+        for (let i = 0; i < moved.length; i++) {
+          assert.notDeepEqual(moved[i], initial[i], 'frozen wall');
+          assert.notDeepEqual(moved[i], moved[(i + 1) % moved.length], 'lockstep walls');
+        }
+      }
     }
   }
   surface.dispose();
@@ -173,21 +196,25 @@ async function run() {
   for (let i = 0; i <= 400; i++) {
     const step = Math.min(i, 400 - i);
     const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
-    const { cells, fibres, light } = scope.layoutScope(field, st).foam;
-    const cmds = cells.toCmds();
-    assert(cmds.every(Number.isFinite));
-    for (const { x, y } of field.lattice.cells) assert(cells.contains(x, y), 'lost site at ' + step);
+    const { groups } = scope.layoutScope(field, st).foam;
+    const cmds = groups.map(g => g.cells.toCmds());
+    assert(cmds.every(path => path.every(Number.isFinite)));
+    for (const { x, y } of field.lattice.cells) {
+      assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);
+    }
     if (i <= 200) {
-      const count = cells.toSVGString().split('M').length - 1;
+      const count = groups.reduce((n, g) => n + g.cells.toSVGString().split('M').length - 1, 0);
       assert(count === previousCount || count === previousCount - 1);
       previousCount = count;
       samples.push(cmds);
     } else {
       assert.deepEqual(cmds, samples[step], 'path changed on reverse scrub at ' + step);
     }
-    cells.delete();
-    fibres.delete();
-    light.delete();
+    for (const { cells, fibres, light } of groups) {
+      cells.delete();
+      fibres.delete();
+      light.delete();
+    }
   }
   assert.equal(previousCount, field.lattice.cells.length - 4);
   console.log('Reversible foam at 201 progress steps, four merges');

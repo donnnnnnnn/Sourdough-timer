@@ -187,6 +187,11 @@ still and scrolling. Keep the other chips fixed. Check the first tap
 separately, then compare fps, worst ms, late/s, hitch/s and JS work
 at similar panes/s after three seconds.
 
+[Watch eight seconds at 85%](animation-ideas/scope/wall-motion-85.mp4).
+The clip samples every other frame of a 60 Hz CanvasKit run. Watch the
+neck of the tall opening and the gaps around the central budding cell.
+They flex at different times even with progress held steady.
+
 ### How it draws
 
 - [Claude’s second review](animation-ideas/scope/claude-review-2.md)
@@ -201,18 +206,23 @@ at similar panes/s after three seconds.
   starch, yeast, buds and moving chains. Typed arrays hold the radii,
   wall segments, poses, grain offsets and random walk.
 - Call `layoutScope(field, st)` when the dough state changes, normally
-  every 0.5% of progress. It rebuilds three paths for the whole field.
+  every 0.5% of progress. It rebuilds three paths per patch.
   One contour path serves both dark interiors and luminous rims. The
   others hold the reflections and fibres. Inflation follows retained
   gas and the opening of the matrix as damage rises and integrity falls.
   Four selected walls thin and pull apart over six percentage points
   each, about 1.5 seconds on a 25-second scrub through bulk. The opening
-  follows progress in both directions and holds still at fixed progress.
-  The timer and dough model are unchanged.
-- The slow picture spends eight draws on foam. It paints the translucent
-  film and fibres, fills the dark cells, strokes their shared path four
-  times for scattered light and draws the reflections. Each recording
-  varies the stage transform and shimmer using the cached walk. The
+  follows progress in both directions. The timer and dough model
+  are unchanged.
+- Seven patches move with a wave that travels diagonally through the
+  field. Each stretches along a rotating axis and relaxes across it.
+  Gas pressure sets the amplitude. The seeded walk varies the timing
+  and rim light. A four-number scratch buffer per patch keeps the fibres,
+  gas and highlights aligned. Each merging pair stays in one patch so
+  its opening can flex without splitting. No paths are built per frame.
+- The slow picture spends 50 draws on foam, up from eight in `d51c2ca`.
+  One film spans the screen. Each patch draws its fibres, fills its dark
+  cells, strokes the contours four times and adds reflections. The
   other slow draws cover silver starch, most rods and gold yeast. Up to
   nine mothers and four buds fit at peak. Sugar reveals chipped starch.
   Activity, fermentation and sugar affect fullness and budding. Acidity,
@@ -234,22 +244,23 @@ and counts primitive draws. Use `--write` to regenerate the PNGs.
 The field is 390 × 844 pt at 2× with default inputs and no folds.
 Totals include both full passes and exclude the wrapper and glass panes.
 
-| Bulk | Time (s) | Original | Scope at b7b6256 | Scope with foam |
-|------|---------:|---------:|-----------------:|----------------:|
-| 6%   | 0   | 125 | 121 | 104 |
-| 40%  | 0   | 449 | 236 | 192 |
-| 85%  | 0   | 416 | 253 | 212 |
-| 85%  | 0.5 | 416 | 259 | 226 |
-| 85%  | 1   | 416 | 269 | 230 |
-| 97%  | 0   | 301 | 279 | 228 |
+| Bulk | Time (s) | Original | Scope at d51c2ca | Moving walls |
+|------|---------:|---------:|-----------------:|-------------:|
+| 6%   | 0   | 125 | 104 | 146 |
+| 40%  | 0   | 449 | 192 | 234 |
+| 85%  | 0   | 416 | 212 | 254 |
+| 85%  | 0.5 | 416 | 226 | 268 |
+| 85%  | 1   | 416 | 230 | 272 |
+| 97%  | 0   | 301 | 228 | 270 |
 
 Across 1,800 samples per stage (one minute at 30 samples/s), 85% ranged
-from 393–420 draws in the original and 187–231 with foam. At 97% the
-ranges were 287–302 and 202–245. At 85% with 87% hydration the peaks
-were 241 at 90°F and 219 at 65°F. A whole-grain bake with 90% hydration
-and flour strength 1 peaked at 243. The sweep also checks all 201 progress
-steps forward and backward, site retention, four merges, and sampled
-body outlines against gas interiors at 55%, 85% and 97%.
+from 393–420 draws in the original and 229–273 with moving walls. At 97%
+the ranges were 287–302 and 244–287. At 85% with 87% hydration the peaks
+were 283 at 90°F and 261 at 65°F. A whole-grain bake with 90% hydration
+and flour strength 1 peaked at 285. The sweep checks all 201 progress
+steps forward and backward, site retention, four merges, independent
+patch motion and sampled specimen outlines against moving gas interiors
+at 55%, 85% and 97%.
 
 The combined paths have many segments. Draw counts alone cannot predict
 Android frame pacing or glass readability. Those checks still need the

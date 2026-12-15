@@ -27,6 +27,19 @@ const sites = [
 // the start of the tear on the illustrative damage/progress curve.
 const seams = [[14, 17, 0.70], [5, 9, 0.79], [21, 24, 0.865], [10, 13, 0.91]];
 
+// Adjacent patches share a traveling strain wave. Keep both sides of
+// each tear in the same patch, so even a hairline opening stays joined.
+// For each group use a pivot near its centre to bound motion at the rim.
+const patches = [
+  [63, 174, 0, 1, 4, 8, 11],
+  [220, 127, 2, 5, 6, 9],
+  [383, 180, 3, 7, 10, 13],
+  [38, 524, 14, 15, 17, 20],
+  [266, 452, 12, 16, 18, 19],
+  [130, 752, 21, 23, 24, 26],
+  [376, 746, 22, 25, 27],
+];
+
 function smooth(t: number) {
   t = max(0, min(1, t));
   return t * t * (3 - 2 * t);
@@ -120,7 +133,22 @@ export function partition(yeast: Float32Array[], grains: Float32Array[],
   film.lineTo(440, 894);
   film.lineTo(-50, 894);
   film.close();
-  return { cells, film: film.detach(), walls: boundaries(seeds) };
+  const groups = patches.map(([x, y, ...indices]) => ({
+    x, y, indices, walls: [] as Float32Array[],
+  }));
+  for (const wall of boundaries(seeds)) {
+    const [x, y] = wall;
+    let best = groups[0], distance = Infinity;
+    for (const group of groups) {
+      const d = (group.x - x) ** 2 + (group.y - y) ** 2;
+      if (d < distance) {
+        distance = d;
+        best = group;
+      }
+    }
+    best.walls.push(wall);
+  }
+  return { cells, film: film.detach(), groups };
 }
 
 // Clip each power bisector against the other sites once. This skeleton
@@ -146,7 +174,7 @@ function boundaries(seeds: number[][]) {
         else if (slope < 0) lo = max(lo, delta / slope);
         else if (delta < 0) hi = -100;
       }
-      if (hi - lo > 14) walls.push(new Float32Array([a, b, nx, ny, lo, hi]));
+      if (hi - lo > 14) walls.push(new Float32Array([a, b, nx, ny, lo, hi, walls.length]));
     }
   }
   return walls;
@@ -155,8 +183,8 @@ function boundaries(seeds: number[][]) {
 // Bundles of gently bowed strands. Ends overlap at thick junctions and
 // the interior fill hides any fibres overtaken by the expanding gas.
 function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number) {
-  for (const [i, wall] of walls.entries()) {
-    const [x, y, nx, ny, lo, hi] = wall;
+  for (const wall of walls) {
+    const [x, y, nx, ny, lo, hi, i] = wall;
     const width = 5 + 12 * (1 - pressure);
     for (let j = 0; j < 7; j++) {
       const phase = i * 78.3 + j * 37.17 + 0.27 * sin(j * 13 + i * 5);
@@ -210,15 +238,13 @@ function strand(path: SkPathBuilder, x: number, y: number, u: number, v: number,
 // (TODO verify against references). Only layout steps create paths.
 // All timing constants are art choices. No elapsed-time latch on a tear.
 export function inflate(field: Lattice, st: DoughState) {
-  const lattice = field.cells, cells = Skia.PathBuilder.Make();
-  const fibres = Skia.PathBuilder.Make(), light = Skia.PathBuilder.Make();
+  const lattice = field.cells;
 
   // Retention falls late. Show the opening of the matrix as well as
   // retained gas so the field doesn't revert to its early appearance.
   const damage = st.glutenDamage * (1 - st.wallIntegrity);
   const pressure = smooth(Math.sqrt(st.gasVolume) * 0.88 + 0.66 * damage);
   const age = min(st.fermentation, damage * 1.26);
-  weave(fibres, field.walls, pressure);
   const contours = lattice.map(({ x, y, radii, angle }, i) => {
     const p = new Float32Array(N * 2);
     const spread = sin(i * 47.3);
@@ -240,72 +266,81 @@ export function inflate(field: Lattice, st: DoughState) {
     return rounded;
   });
 
-  for (let i = 0; i < lattice.length; i++) {
-    const { x, y, angle, mate, start } = lattice[i], p = contours[i];
-    const tear = (age - start) / 0.06;
-    const pull = smooth(tear * 2), open = smooth(tear * 2 - 1);
-    if (pull > 0) {
-      const other = lattice[mate];
-      const nx = cos(angle), ny = sin(angle);
-      const d = hypot(x - other.x, y - other.y);
-      const mid = (d * d + (sites[i][2] ?? 0) - (sites[mate][2] ?? 0)) / (2 * d);
-      const u = x + nx * mid, v = y + ny * mid;
-      // Bring the centres of the opposing edges into contact. Then pull
-      // the two tips apart along the bisector, opening one shared throat.
-      const gap = open * min(31, d * 0.263);
-      // Bend the shoulders out too, keeping the curve monotone all the
-      // way into the throat as the two ends draw back.
-      for (let sign = -1; sign <= 1; sign += 2) {
-        const j = 2 * ((N + sign * 2) % N);
-        p[j] += (u - ny * sign * (gap + 2) - nx * 15 - p[j]) * open;
-        p[j + 1] += (v + nx * sign * (gap + 2) - ny * 15 - p[j + 1]) * open;
-        const shoulder = j + 2 * sign;
-        p[shoulder] += (u - ny * sign * (gap + 7) - nx * 25 - p[shoulder]) * open * 0.78;
-        p[shoulder + 1] += (v + nx * sign * (gap + 7) - ny * 25 - p[shoulder + 1]) * open * 0.78;
-      }
-      for (let k = -1; k <= 1; k++) {
-        const j = 2 * ((k + N) % N);
-        p[j] += (u - ny * k * gap - p[j]) * pull;
-        p[j + 1] += (v + nx * k * gap - p[j + 1]) * pull;
-      }
-      if (open > 0 && mate < i) {
-        for (let side = -1; side <= 1; side += 2) {
-          for (let f = 0; f < 6; f++) {
-            const t = side * (gap + 15 + f * 1.4);
-            const rootX = u - ny * t + nx * (f - 2.5) * 2;
-            const rootY = v + nx * t + ny * (f - 2.5) * 2;
-            const curl = (1 + 7 * sin(f * 23 + i)) * open;
-            strand(fibres, rootX, rootY, rootX + ny * side * 16 + nx * curl, rootY - nx * side * 16 + ny * curl,
-              u - ny * side * (gap + curl) + nx * curl, v + nx * side * (gap + curl) + ny * curl, 2.3 * open);
+  const groups = field.groups.map(group => {
+    const cells = Skia.PathBuilder.Make();
+    const fibres = Skia.PathBuilder.Make(), light = Skia.PathBuilder.Make();
+    weave(fibres, group.walls, pressure);
+    for (const i of group.indices) {
+      const { x, y, angle, mate, start } = lattice[i], p = contours[i];
+      const tear = (age - start) / 0.06;
+      const pull = smooth(tear * 2), open = smooth(tear * 2 - 1);
+      if (pull > 0) {
+        const other = lattice[mate];
+        const nx = cos(angle), ny = sin(angle);
+        const d = hypot(x - other.x, y - other.y);
+        const mid = (d * d + (sites[i][2] ?? 0) - (sites[mate][2] ?? 0)) / (2 * d);
+        const u = x + nx * mid, v = y + ny * mid;
+        // Bring the centres of the opposing edges into contact. Then pull
+        // the two tips apart along the bisector, opening one shared throat.
+        const gap = open * min(31, d * 0.263);
+        // Bend the shoulders out too, keeping the curve monotone all the
+        // way into the throat as the two ends draw back.
+        for (let sign = -1; sign <= 1; sign += 2) {
+          const j = 2 * ((N + sign * 2) % N);
+          p[j] += (u - ny * sign * (gap + 2) - nx * 15 - p[j]) * open;
+          p[j + 1] += (v + nx * sign * (gap + 2) - ny * 15 - p[j + 1]) * open;
+          const shoulder = j + 2 * sign;
+          p[shoulder] += (u - ny * sign * (gap + 7) - nx * 25 - p[shoulder]) * open * 0.78;
+          p[shoulder + 1] += (v + nx * sign * (gap + 7) - ny * 25 - p[shoulder + 1]) * open * 0.78;
+        }
+        for (let k = -1; k <= 1; k++) {
+          const j = 2 * ((k + N) % N);
+          p[j] += (u - ny * k * gap - p[j]) * pull;
+          p[j + 1] += (v + nx * k * gap - p[j + 1]) * pull;
+        }
+        if (open > 0 && mate < i) {
+          for (let side = -1; side <= 1; side += 2) {
+            for (let f = 0; f < 6; f++) {
+              const t = side * (gap + 15 + f * 1.4);
+              const rootX = u - ny * t + nx * (f - 2.5) * 2;
+              const rootY = v + nx * t + ny * (f - 2.5) * 2;
+              const curl = (1 + 7 * sin(f * 23 + i)) * open;
+              strand(fibres, rootX, rootY, rootX + ny * side * 16 + nx * curl, rootY - nx * side * 16 + ny * curl,
+                u - ny * side * (gap + curl) + nx * curl, v + nx * side * (gap + curl) + ny * curl, 2.3 * open);
+            }
           }
         }
       }
-    }
 
-    // Raking light on one shoulder, with shorter secondary reflections.
-    for (let k = 0; k < N; k++) {
-      if (mate >= 0 && (k < 3 || k > N - 3)) continue;
-      const j = k * 2, before = (j + 2 * N - 2) % (2 * N), after = (j + 2) % (2 * N);
-      const theta = angle + k * turn;
-      const intensity = cos(theta + 2.12 + 0.27 * sin(i * 7));
-      const dx = cos(theta), dy = sin(theta);
-      if (intensity > 0.92 || intensity < -0.97) {
-        const sweep = intensity > 0 ? 1 : 0.55;
-        const l = p[before], m = p[before + 1], r = p[after], s = p[after + 1];
-        strand(light, l - dx, m - dy, p[j] * 1.5 - (l + r) * 0.25 - 3 * dx,
-          p[j + 1] * 1.5 - (m + s) * 0.25 - 3 * dy, r - dx, s - dy, -1.65 * sweep);
+      // Raking light on one shoulder, with shorter secondary reflections.
+      for (let k = 0; k < N; k++) {
+        if (mate >= 0 && (k < 3 || k > N - 3)) continue;
+        const j = k * 2, before = (j + 2 * N - 2) % (2 * N), after = (j + 2) % (2 * N);
+        const theta = angle + k * turn;
+        const intensity = cos(theta + 2.12 + 0.27 * sin(i * 7));
+        const dx = cos(theta), dy = sin(theta);
+        if (intensity > 0.92 || intensity < -0.97) {
+          const sweep = intensity > 0 ? 1 : 0.55;
+          const l = p[before], m = p[before + 1], r = p[after], s = p[after + 1];
+          strand(light, l - dx, m - dy, p[j] * 1.5 - (l + r) * 0.25 - 3 * dx,
+            p[j + 1] * 1.5 - (m + s) * 0.25 - 3 * dy, r - dx, s - dy, -1.65 * sweep);
+        }
+      }
+      if (open === 0) {
+        arc(cells, p, true);
+        closeCell(cells, p);
+      } else if (mate < i) {
+        const q = contours[mate];
+        arc(cells, p, true);
+        arc(cells, q, false);
+        cells.quadTo(p[2], p[3], (p[2] + p[4]) / 2, (p[3] + p[5]) / 2);
+        cells.close();
       }
     }
-    if (open === 0) {
-      arc(cells, p, true);
-      closeCell(cells, p);
-    } else if (mate < i) {
-      const q = contours[mate];
-      arc(cells, p, true);
-      arc(cells, q, false);
-      cells.quadTo(p[2], p[3], (p[2] + p[4]) / 2, (p[3] + p[5]) / 2);
-      cells.close();
-    }
-  }
-  return { film: field.film, cells: cells.detach(), light: light.detach(), fibres: fibres.detach() };
+    return {
+      x: group.x, y: group.y, motion: new Float32Array(4),
+      cells: cells.detach(), light: light.detach(), fibres: fibres.detach(),
+    };
+  });
+  return { film: field.film, groups, pressure };
 }

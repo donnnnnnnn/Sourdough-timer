@@ -73,6 +73,7 @@
  *   bend         Align violet rods and split details to the chain curve.
  *   grain        Give existing amber specks depth as the cell rocks.
  *   scope        Replace both organism layers with a magnified darkfield view.
+ *   real         Enable all four realism options within scope.
  *   demoProgress null = live timer drives the scene. A number (0..1) forces
  *                the scene to that bulk progress so late-bulk performance can
  *                be tested in seconds without running a real 5-hour bulk.
@@ -100,6 +101,7 @@ export interface PerfFlags {
   bend: boolean;
   grain: boolean;
   scope: boolean;
+  real: boolean;
   demoProgress: number | null;
   hud: boolean;
 }
@@ -128,6 +130,7 @@ const DEFAULTS: PerfFlags = {
   bend: false,
   grain: false,
   scope: false,
+  real: false,
   demoProgress: null,
   hud: false,
 };

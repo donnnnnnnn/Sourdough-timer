@@ -100,7 +100,7 @@ import {
   subscribePerfFlags,
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
-import { buildScope, layoutScope, drawScopeFast, drawScopeSlow, type Scope } from './scopeScene';
+import { buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, type Scope } from './scopeScene';
 
 /** Clock position the scene freezes at when Reduce Motion is on (seconds). */
 const STILL_FRAME_SEC = 7.5;
@@ -1686,11 +1686,19 @@ interface Props {
   glassEnabled?: boolean;
 }
 
+const NO_FOLDS: FoldEvent[] = [];
+
+function sceneProgress(mode: Props['mode'], fraction: number, scope: boolean, demo: number | null) {
+  const live = scope ? scopeProgress(fraction) : clamp(fraction, 0, 1);
+  const raw = demo ?? (mode === 'bulk' ? live : mode === 'autolyse' ? 0.06 : 0);
+  return Math.round(raw * 200) / 200;
+}
+
 export function SkiaFermentationScene({
   mode,
   fraction = 0,
   inputs = DEFAULT_INPUTS,
-  folds = [],
+  folds,
   glassEnabled = true,
 }: Props) {
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
@@ -1714,15 +1722,16 @@ export function SkiaFermentationScene({
   // The HUD's "sim" chip overrides progress (and un-dims idle) so late-bulk
   // performance can be exercised in seconds instead of hours into a bake.
   const demo = flags.demoProgress;
-  const rawProgress =
-    demo ?? (mode === 'bulk' ? clamp(fraction, 0, 1) : mode === 'autolyse' ? 0.06 : 0.0);
-  const progress = Math.round(rawProgress * 200) / 200;
+  const progress = sceneProgress(mode, fraction, flags.scope, demo);
   const dim = demo !== null ? 1.0 : mode === 'idle' ? 0.28 : 1.0;
 
   // State is computed once on the JS thread — it does NOT depend on the clock.
+  // A fresh default array would invalidate the scope layout on every
+  // timer render between half-percent steps. Preserve the old scene's cache.
+  const events = folds ?? (flags.scope ? NO_FOLDS : []);
   const st = useMemo(
-    () => computeDoughState(progress, inputs, folds),
-    [progress, inputs, folds],
+    () => computeDoughState(progress, inputs, events),
+    [progress, inputs, events],
   );
 
   const { w: W, h: H } = size;
@@ -1732,7 +1741,10 @@ export function SkiaFermentationScene({
   // main performance lever: the hot per-frame path only layers motion on top.
   // Keep the same seeds across progress steps. Only the combined foam
   // paths change with the dough state, outside both picture recorders.
-  const field = useMemo(() => flags.scope ? buildScope(W, H) : null, [flags.scope, W, H]);
+  const real = flags.real;
+  const field = useMemo(() => flags.scope ? buildScope(W, H, {
+    sizeSpread: real, bacteria: real, rodMotion: real, walls: real,
+  }) : null, [flags.scope, real, W, H]);
   const layout = useMemo(() => field ? { scope: layoutScope(field, st) } : buildLayout(st, W, H),
     [field, st, W, H]);
 

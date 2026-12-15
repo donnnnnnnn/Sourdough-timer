@@ -25,7 +25,7 @@ const sites = [
 
 // Neighbours with a clear stretch of wall between them. Last column is
 // the start of the tear on the illustrative damage/progress curve.
-const seams = [[14, 17, 0.70], [5, 9, 0.79], [21, 24, 0.865], [10, 13, 0.91]];
+const seams = [[5, 9, 0.67], [14, 17, 0.76], [21, 24, 0.85], [10, 13, 0.925]];
 
 // Adjacent patches share a traveling strain wave. Keep both sides of
 // each tear in the same patch, so even a hairline opening stays joined.
@@ -126,7 +126,8 @@ export function partition(yeast: Float32Array[], grains: Float32Array[],
     const mate = seam ? (seam[0] === i ? seam[1] : seam[0]) : -1;
     const angle = seam ? Math.atan2(seeds[mate][1] - y, seeds[mate][0] - x) : i * 0.71;
     const radii = sample(planes(x, y, i, seeds, obstacles), angle);
-    return { x, y, angle, radii, mate, start: seam?.[2] ?? 2 };
+    const mean = radii.reduce((sum, r) => sum + r, 0) / N;
+    return { x, y, angle, radii, mean, mate, start: seam?.[2] ?? 2 };
   });
   const film = Skia.PathBuilder.Make();
   film.moveTo(-50, -50);
@@ -183,27 +184,119 @@ function boundaries(seeds: number[][]) {
 
 // Bundles of gently bowed strands. Ends overlap at thick junctions and
 // the interior fill hides any fibres overtaken by the expanding gas.
-function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number) {
+function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fatigue: number) {
   for (const wall of walls) {
     const [x, y, nx, ny, lo, hi, i] = wall;
-    const width = 5 + 12 * (1 - pressure);
+    const width = 5 + 12 * (1 - pressure) + 5 * fatigue;
     for (let j = 0; j < 7; j++) {
       const phase = i * 78.3 + j * 37.17 + 0.27 * sin(j * 13 + i * 5);
       const off = width * ((j - 3) / 3 + 0.29 * sin(phase * 7));
       const start = lo - 14 + 22 * sin(phase * 7);
       const end = hi + 14 + 22 * cos(phase * 11);
-      const a = off * 1.36 + 16 * sin(phase * 3);
-      const b = off * 1.22 + 13 * cos(phase * 2);
-      const bow = off * 0.8 + 12 * sin(i * 13) - 7 * cos(phase * 3);
+      const a = off * 1.36 + (11 + 10 * fatigue) * sin(phase * 3);
+      const b = off * 1.22 + (9 + 12 * fatigue) * cos(phase * 2);
+      const bow = off * 0.8 + 16 * sin(i * 13) - (10 + 32 * fatigue) * cos(phase * 3);
       const center = (lo + hi) * 0.5 + 16 * sin(phase * 4);
       strand(path, x - ny * start + nx * a, y + nx * start + ny * a,
         x - ny * center + nx * bow, y + nx * center + ny * bow,
-        x - ny * end + nx * b, y + nx * end + ny * b, 0.51 + 1.26 * sin(phase * 8) ** 4);
+        x - ny * end + nx * b, y + nx * end + ny * b, 0.72 + 1.58 * sin(phase * 8) ** 4);
     }
   }
 }
 
 type Lattice = ReturnType<typeof partition>;
+
+// Keep background colonies registered through every scrub step. Bound
+// each cell by its full radial samples, plus the widest possible tear.
+// The rounded splines stay inside these supporting planes. Project the
+// stretch onto each normal and allow an extra sin(6°) for axis sway.
+function clearance(field: Lattice) {
+  const axes = Array.from({ length: N }, (_, i) => [cos(i * turn), sin(i * turn)]);
+  const limits = field.cells.map(({ x, y, angle, radii, mate }, i) => {
+    const group = field.groups.find(g => g.indices.includes(i))!;
+    const ux = cos(group.axis * PI / 180), uy = sin(group.axis * PI / 180);
+    const extent = new Float32Array(N);
+    function include(dx: number, dy: number) {
+      const px = x + dx - group.pivotX, py = y + dy - group.pivotY;
+      const along = 0.76 * (px * ux + py * uy);
+      const mx = 0.24 * px + along * ux, my = 0.24 * py + along * uy;
+      const sway = 0.081 * hypot(px, py);
+      for (let k = 0; k < N; k++) {
+        const motion = 0.054 * (Math.abs(mx * axes[k][0] + my * axes[k][1]) + sway);
+        extent[k] = max(extent[k], dx * axes[k][0] + dy * axes[k][1] + motion);
+      }
+    }
+    for (let k = 0; k < N; k++) {
+      include(radii[k] * cos(angle + k * turn), radii[k] * sin(angle + k * turn));
+    }
+    if (mate >= 0) {
+      const other = field.cells[mate], d = hypot(x - other.x, y - other.y);
+      const mid = (d * d + (sites[i][2] ?? 0) - (sites[mate][2] ?? 0)) / (2 * d);
+      const nx = cos(angle), ny = sin(angle);
+      for (const side of [-1, 1]) {
+        for (const offset of [0, 25]) {
+          include((mid - offset) * nx - side * 38 * ny, (mid - offset) * ny + side * 38 * nx);
+        }
+      }
+    }
+    return { x, y, extent };
+  });
+  return (x: number, y: number, dx: number, dy: number) => {
+    for (let i = 0; i < limits.length; i++) {
+      const cell = limits[i], u = x - cell.x, v = y - cell.y;
+      if (u * u + v * v > 130 * 130) continue;
+      // Both chain tips must clear the same plane, with room for the
+      // rounded caps, a slight flex and the whole layer's drift.
+      let clear = false;
+      for (let k = 0; k < N; k++) {
+        const a = axes[k][0], b = axes[k][1];
+        if (u * a + v * b > cell.extent[k] + Math.abs(dx * a + dy * b) + 4) {
+          clear = true;
+          break;
+        }
+      }
+      if (!clear) return false;
+    }
+    return true;
+  };
+}
+
+// Audit rows 10–12. Compress depth and shorten distant rods so the
+// individual foreground chains and the yeast remain legible. Seed once,
+// then reveal whole cohorts continuously as activity and acidity rise.
+export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32Array[],
+  dense: boolean, rand: () => number) {
+  const fits = clearance(field);
+  const occupied = new Uint8Array(49 * 106);
+  return (dense ? [880, 116, 124] : [224, 56, 64]).map(target => {
+    const path = Skia.PathBuilder.Make();
+    let count = 0;
+    for (let attempt = 0; count < target && attempt < 16000; attempt++) {
+      const x = 12 + 366 * rand(), y = 12 + 820 * rand();
+      const slot = Math.floor(y / 8) * 49 + Math.floor(x / 8);
+      if (occupied[slot]) continue;
+      const n = rand() < 0.26 ? 3 : 2;
+      const angle = PI * rand(), dx = cos(angle), dy = sin(angle);
+      const pitch = 8 + 4 * rand(), reach = (n * pitch - 4) * 0.5;
+      if (Math.abs(x - 195) + Math.abs(dx) * reach > 190 ||
+          Math.abs(y - 422) + Math.abs(dy) * reach > 417 ||
+          !fits(x, y, dx * reach, dy * reach)) continue;
+      if (yeast.some(p => (x - p[0]) ** 2 + (y - p[1]) ** 2 < (p[2] * 0.78) ** 2)) continue;
+      // A few distant chains can show through translucent starch. Keep
+      // the bulk of them on the narrow walls between the lenses.
+      if (attempt < 4000 && grains.some(p => p[2] > 25 &&
+        (x - p[0]) ** 2 + (y - p[1]) ** 2 < (p[2] * 0.94) ** 2) && rand() < 0.92) continue;
+      occupied[slot] = 1;
+      for (let j = 0; j < n; j++) {
+        const a = pitch * j - reach, b = a + pitch - 4, flex = rand() - 0.5;
+        path.moveTo(x + a * dx - flex * dy, y + a * dy + flex * dx);
+        path.lineTo(x + b * dx + flex * dy, y + b * dy - flex * dx);
+      }
+      count += n;
+    }
+    return { path: path.detach(), count };
+  });
+}
 
 // Quadratic spline through edge midpoints. A whole cell and a lobe of
 // a merged cell share the same outer arc, including its end tangents.
@@ -238,21 +331,35 @@ function strand(path: SkPathBuilder, x: number, y: number, u: number, v: number,
 // Gas crowds the matrix into thin walls, then damaged walls can rupture
 // (TODO verify against references). Only layout steps create paths.
 // All timing constants are art choices. No elapsed-time latch on a tear.
-export function inflate(field: Lattice, st: DoughState) {
+export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }) {
   const lattice = field.cells;
-
-  // Retention falls late. Show the opening of the matrix as well as
-  // retained gas so the field doesn't revert to its early appearance.
+  const t = st.fermentation;
   const damage = st.glutenDamage * (1 - st.wallIntegrity);
-  const pressure = smooth(Math.sqrt(st.gasVolume) * 0.88 + 0.66 * damage);
-  const age = min(st.fermentation, damage * 1.26);
-  const contours = lattice.map(({ x, y, radii, angle }, i) => {
+  const pressure = smooth(Math.sqrt(st.gasVolume) + 0.66 * damage);
+  const age = min(t, damage * 1.26);
+  const ripe = smooth((t - 0.33) / 0.16);
+  const fatigue = smooth((age - 0.63) / 0.33);
+  const contours = lattice.map(({ x, y, radii, mean, angle, mate }, i) => {
     const p = new Float32Array(N * 2);
     const spread = sin(i * 47.3);
-    const base = 16 + 2.4 * spread;
-    const scale = pressure * (0.975 + 0.025 * spread);
+    const base = 13 + 3.5 * spread;
+    // Cut-loaf licence: hint at the oven's "fool's crumb" early, with
+    // three outsize pockets surrounded by much tighter clusters.
+    const pocket = i === 5 || i === 12 || i === 23;
+    const early = pocket ? 0.25 + 0.63 * smooth(t / 0.29) : pressure * (0.28 + 0.11 * spread);
+    const peak = pressure * (0.965 + 0.035 * spread);
+    // Audit rows 2 and 5. Let the smaller pockets lag progressively.
+    // Keep a few pinched contacts instead of uniformly insetting the rim.
+    const lag = settings.sizeSpread ? 0.32 * t * smooth((59 - mean) / 22) : 0;
+    const loss = mate < 0 ? fatigue * (0.54 + 0.21 * sin(i * 9.3)) : 0;
+    const scale = (early + (peak - early) * ripe) * (1 - lag) * (1 - loss);
     for (let k = 0; k < N; k++) {
-      const r = base + (radii[k] - base) * scale;
+      const theta = angle + k * turn;
+      const pinch = smooth((cos(k * turn * 3 + i) - 0.48) / 0.5);
+      const wall = settings.walls ? 1 - 0.125 * (1 - pinch) : 1;
+      const slump = loss * 0.42 * sin(theta) ** 2;
+      const irregular = (1 - ripe + fatigue) * (0.5 + 0.5 * sin(3 * theta + 7 * i));
+      const r = (base + (radii[k] - base) * scale * wall) * (1 - slump - 0.13 * irregular);
       p[2 * k] = x + r * cos(angle + k * turn);
       p[2 * k + 1] = y + r * sin(angle + k * turn);
     }
@@ -270,7 +377,7 @@ export function inflate(field: Lattice, st: DoughState) {
   const groups = field.groups.map(group => {
     const cells = Skia.PathBuilder.Make();
     const fibres = Skia.PathBuilder.Make(), light = Skia.PathBuilder.Make();
-    weave(fibres, group.walls, pressure);
+    weave(fibres, group.walls, pressure * ripe, fatigue);
     for (const i of group.indices) {
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
       const tear = (age - start) / 0.06;
@@ -346,8 +453,11 @@ export function inflate(field: Lattice, st: DoughState) {
   });
   // Visual timing only. The same pressure that inflates the contours
   // drives the wave, easing back as the last walls give way.
-  const slack = smooth((damage - 0.58) / 0.22);
-  const amplitude = (0.007 + 0.047 * pressure * (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.16 * slack);
-  const rate = 1.24 - 0.25 * slack;
-  return { film: field.film, groups, pressure, amplitude, rate };
+  const amplitude = (0.007 + 0.047 * pressure * (0.68 + 0.32 * ripe) *
+    (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.32 * fatigue);
+  const rate = 1.24 - 0.29 * fatigue;
+  const gloss = (0.77 + 0.23 * ripe) * (1 - 0.27 * fatigue);
+  const filmAlpha = 1 - 0.24 * ripe + 0.14 * fatigue;
+  const fibreAlpha = (0.50 + st.glutenStrength * 0.12) * (1 - 0.19 * fatigue);
+  return { film: field.film, groups, pressure, amplitude, rate, gloss, filmAlpha, fibreAlpha };
 }

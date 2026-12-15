@@ -41,7 +41,7 @@ function coveragePixels(C, canvas) {
 // independently of the specimen clock, including axis sway.
 function checkExtremes(C, scope, specimen, progress, bodies) {
   const { groups, amplitude, rate } = specimen.foam;
-  assert(amplitude >= 0.04 && amplitude <= 0.06);
+  assert(amplitude > 0 && amplitude <= 0.054);
   assert(2 * Math.PI / rate >= 4 && 2 * Math.PI / rate <= 7);
   const surface = C.MakeSurface(maskWidth, maskHeight), canvas = surface.getCanvas();
   const paint = new C.Paint();
@@ -150,7 +150,7 @@ function checkPlacement(C, scope, field, dough) {
       assert(mate < 0 || group.indices.includes(mate), 'tear spans patches');
     }
   }
-  for (const progress of [0.4, 0.55, 0.7, 0.85, 0.97]) {
+  for (const progress of [0.28, 0.56, 0.70, 0.74, 0.85, 0.97, 1]) {
     mask.clear(C.TRANSPARENT);
     const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
     const specimen = scope.layoutScope(field, st);
@@ -170,6 +170,13 @@ function checkPlacement(C, scope, field, dough) {
         }
       }
     }
+    // Include even the dormant colonies. Expand the widest body stroke
+    // by the maximum diagonal drift, regardless of actual light or phase.
+    paint.setStyle(C.PaintStyle.Stroke);
+    paint.setStrokeCap(C.StrokeCap.Round);
+    paint.setStrokeWidth(2.4 + 2 * Math.SQRT2 * (field.settings.rodMotion ? 0.13 : 0.72));
+    for (const { path } of field.crowd) mask.drawPath(path, paint);
+    paint.setStyle(C.PaintStyle.Fill);
     checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask));
   }
   paint.delete();
@@ -226,14 +233,23 @@ async function run() {
   const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch };');
   Object.assign(deps, { './perfFlags': flags, '../model/doughState': dough, './scopeScene': scope });
   const scene = load('components/SkiaFermentationScene.tsx', deps,
-    '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms };');
+    '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms, sceneProgress };');
   assert.equal(flags.getPerfFlags().scope, false);
+  assert.equal(flags.getPerfFlags().real, false);
+  const beautiful = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
+  const realistic = { sizeSpread: true, bacteria: true, rodMotion: true, walls: true };
+  assert.deepEqual(scope.getScopeRealism(), beautiful);
   const field = scope.buildScope(W, H);
+  scope.setScopeRealism(realistic);
+  const realField = scope.buildScope(W, H);
+  scope.setScopeRealism(beautiful);
+  assert.deepEqual(realField.settings, realistic);
+  assert.deepEqual(field.settings, beautiful);
 
-  function render(progress, time, enabled) {
-    flags.setPerfFlags({ scope: enabled });
+  function render(progress, time, selected) {
+    flags.setPerfFlags({ scope: !!selected, real: selected === realField });
     const st = Object.freeze(dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []));
-    const layout = enabled ? { scope: scope.layoutScope(field, st) } : scene.buildLayout(st, W, H);
+    const layout = selected ? { scope: scope.layoutScope(selected, st) } : scene.buildLayout(st, W, H);
     const cache = scene.makeSlowPicCache();
     draws = 0;
     const pic = scene.recordScenePicture({ st, layout, W, H, progress, dim: 1 }, time, cache);
@@ -252,61 +268,97 @@ async function run() {
     return { draws, bytes };
   }
 
+  const live = f => scene.sceneProgress('bulk', f, true, null);
+  const state = p => dough.computeDoughState(p, dough.DEFAULT_INPUTS, []);
+  assert.equal(scope.scopeProgress(-1), 0);
+  assert.equal(scope.scopeProgress(2), 1);
+  assert.equal(state(live(1)).stageName, 'Peak Bulk');
+  assert.notEqual(state(live(1.15)).stageName, 'Over-fermented');
+  assert.equal(state(live(1.2)).stageName, 'Over-fermented');
+  assert.equal(scene.sceneProgress('autolyse', 1, true, null), 0.06);
+  assert.equal(scene.sceneProgress('idle', 1, true, null), 0);
+  for (let i = 0; i <= 320; i++) {
+    const f = i / 200;
+    assert(live(f) >= live(f - 0.005));
+    assert.equal(scene.sceneProgress('bulk', f, false, null), Math.min(1, f));
+    assert.equal(scene.sceneProgress('bulk', f, true, 0.85), 0.85);
+  }
+
   if (write) fs.mkdirSync(dir, { recursive: true });
-  for (const p of [0.06, 0.40, 0.85, 0.97]) {
-    let previous;
-    for (const t of p === 0.85 ? [0, 0.5, 1] : [0]) {
-      const original = render(p, t, false);
-      const sample = render(p, t, true);
-      const id = String(Math.round(p * 100)).padStart(3, '0');
-      const file = dir + '/p' + id + '-t' + t + '.png';
-      console.log(file, 'original', original.draws, 'scope', sample.draws);
-      if (t === 0 && (p === 0.85 || p === 0.97)) {
-        const baseline = p === 0.85 ? 254 : 270;
-        assert(Math.abs(sample.draws - baseline) <= baseline * 0.1, 'review 3 draw budget');
-      }
-      if (p === 0.85) assert(sample.draws <= Math.min(original.draws, budget));
-      if (previous) assert(!sample.bytes.equals(previous), 'motion sample is frozen');
-      previous = sample.bytes;
+  // Time-zero review 3 counts at the same quantised model steps.
+  const points = [[50, 234], [100, 244], [130, 252], [160, 267]];
+  for (const selected of [field, realField]) {
+    const real = selected === realField;
+    const name = real ? 'realistic' : 'beautiful';
+    for (const [percent, baseline] of points) {
+      const p = live(percent / 100);
+      const sample = render(p, 0, selected);
+      const specimen = scope.layoutScope(selected, state(p));
+      const rods = specimen.crowd.reduce((n, layer, i) => {
+        assert.equal(layer.path.toCmds().length, layer.count * 6);
+        return n + (specimen.population[i] > 0 ? layer.count : 0);
+      }, 0);
+      assert(rods >= (real ? 20 : 5) * 43, 'too few background rods');
+      assert(sample.draws <= baseline * (real ? 1.2 : 1.1));
+      console.log(name, percent + '% plan, model', p, 'draws', sample.draws, 'background rods', rods);
+      if (real && percent !== 100) continue;
+      const file = dir + '/plan-' + String(percent).padStart(3, '0') + '-' + name + '.png';
       if (write) fs.writeFileSync(file, sample.bytes);
       else assert(sample.bytes.equals(fs.readFileSync(file)), 'stale still ' + file);
     }
+    const still = render(0.85, 0, selected);
+    assert(!still.bytes.equals(render(0.85, 0.5, selected).bytes), 'frozen scope');
+    assert(still.draws <= 254 * 1.1 && render(0.97, 0, selected).draws <= 270 * 1.1);
   }
-
-  // Count both complete passes across a minute of motion without rasterizing
-  // thousands of PNGs. The scope chip leaves all original chip settings alone.
   if (!process.argv.includes('--sweep')) return;
-  checkPlacement(C, scope, field, dough);
-
-  // Scrub every half-percent both ways. Each original site stays in gas,
-  // and contours can disappear only in four reversible pairwise merges.
-  const samples = [];
-  let previousCount = field.lattice.cells.length;
-  for (let i = 0; i <= 400; i++) {
-    const step = Math.min(i, 400 - i);
-    const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
-    const { groups } = scope.layoutScope(field, st).foam;
-    const cmds = groups.map(g => g.cells.toCmds());
-    assert(cmds.every(path => path.every(Number.isFinite)));
-    for (const { x, y } of field.lattice.cells) {
-      assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);
-    }
-    if (i <= 200) {
-      const count = groups.reduce((n, g) => n + g.cells.toSVGString().split('M').length - 1, 0);
-      assert(count === previousCount || count === previousCount - 1);
-      previousCount = count;
-      samples.push(cmds);
-    } else {
-      assert.deepEqual(cmds, samples[step], 'path changed on reverse scrub at ' + step);
-    }
-    for (const { cells, fibres, light } of groups) {
-      cells.delete();
-      fibres.delete();
-      light.delete();
-    }
+  for (const key of Object.keys(beautiful)) {
+    scope.setScopeRealism({ [key]: true });
+    assert.deepEqual(scope.getScopeRealism(), { ...beautiful, [key]: true });
+    const single = scope.buildScope(W, H);
+    assert(!render(0.56, 0, single).bytes.equals(render(0.56, 0, field).bytes), 'inactive ' + key);
+    scope.setScopeRealism({ [key]: false });
   }
-  assert.equal(previousCount, field.lattice.cells.length - 4);
-  console.log('Reversible foam at 201 progress steps, four merges');
+  for (const selected of [field, realField]) {
+    console.log(selected === field ? 'beautiful' : 'realistic');
+    checkPlacement(C, scope, selected, dough);
+    checkScrub(selected);
+  }
+
+  function checkScrub(field) {
+    // Scrub every half-percent both ways. Each original site stays in gas,
+    // and contours can disappear only in four reversible pairwise merges.
+    const samples = [];
+    let previousCount = field.lattice.cells.length;
+    for (let i = 0; i <= 400; i++) {
+      const step = Math.min(i, 400 - i);
+      const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
+      const { groups, amplitude, gloss, filmAlpha } = scope.layoutScope(field, st).foam;
+      assert(filmAlpha >= 0.7 && filmAlpha <= 1);
+      if (step === 112) assert(amplitude > 0.05 && gloss === 1);
+      if (step === 200) assert(amplitude < 0.04 && gloss < 0.8);
+      const cmds = groups.flatMap(g => [g.cells.toCmds(), g.fibres.toCmds(), g.light.toCmds()]);
+      assert(cmds.every(path => path.every(Number.isFinite)));
+      for (const { x, y } of field.lattice.cells) {
+        assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);
+      }
+      if (i <= 200) {
+        const count = groups.reduce((n, g) => n + g.cells.toSVGString().split('M').length - 1, 0);
+        assert(count === previousCount || count === previousCount - 1);
+        if (step <= 130) assert.equal(count, 28, 'premature tear');
+        previousCount = count;
+        samples.push(cmds);
+      } else {
+        assert.deepEqual(cmds, samples[step], 'path changed on reverse scrub at ' + step);
+      }
+      for (const { cells, fibres, light } of groups) {
+        cells.delete();
+        fibres.delete();
+        light.delete();
+      }
+    }
+    assert.equal(previousCount, field.lattice.cells.length - 4);
+    console.log('Reversible foam at 201 progress steps, four merges');
+  }
 
   const noop = () => {};
   const count = () => { draws++; };
@@ -324,7 +376,9 @@ async function run() {
     const st = Object.freeze(dough.computeDoughState(p, dough.DEFAULT_INPUTS, []));
     const original = scene.buildLayout(st, W, H);
     const before = [], after = [];
+    let over = 0, maxExtra = 0;
     const specimen = scope.layoutScope(field, st);
+    const realisticSpecimen = scope.layoutScope(realField, st);
     for (let frame = 0; frame < 1800; frame++) {
       const t = frame / 30;
       draws = 0;
@@ -332,10 +386,16 @@ async function run() {
       scene.drawFastOrganisms(counter, st, original, W, H, t, 1);
       before.push(draws);
       after.push(countScope(specimen, st, t));
-      assert(after[frame] <= Math.min(budget, before[frame]), 'over budget at ' + t);
+      // Keep the 85% ceiling. Review 4 adds up to five crowd strokes
+      // at 97%, still subject to the absolute 292-draw limit.
+      const extra = after[frame] - before[frame];
+      if (extra > 0) over++;
+      maxExtra = Math.max(maxExtra, extra);
+      assert(after[frame] <= budget && extra <= (p === 0.85 ? 0 : 5), 'over budget at ' + t);
+      assert.equal(countScope(realisticSpecimen, st, t), after[frame]);
     }
     console.log(p, 'original', Math.min(...before), Math.max(...before),
-      'scope', Math.min(...after), Math.max(...after));
+      'scope', Math.min(...after), Math.max(...after), 'over original', over, 'max extra', maxExtra);
   }
   // Vary activity, damage and retained gas at the same progress.
   for (const recipe of [

@@ -2,15 +2,37 @@
 // Biology follows ASTRA-ROUND-2-SCOPE.md. The pose, brightness and timing
 // curves below are illustrative, never inputs to the fermentation model.
 import {
-  BlendMode, PaintStyle, Skia, TileMode, vec,
+  BlendMode, PaintStyle, Skia, StrokeCap, TileMode, vec,
   type SkCanvas, type SkShader,
 } from '@shopify/react-native-skia';
 import type { DoughState } from '../model/doughState';
-import { partition, inflate } from './scopeFoam';
+import { partition, inflate, colonies } from './scopeFoam';
 
 const { sin, cos, sqrt, abs, min, max, floor } = Math;
 const rad = Math.PI / 180;
 const clamp = (v: number) => max(0, min(1, v));
+
+export type ScopeRealism = { sizeSpread: boolean; bacteria: boolean; rodMotion: boolean; walls: boolean };
+let realism: ScopeRealism = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
+
+export function setScopeRealism(r: Partial<ScopeRealism>): void {
+  realism = { ...realism, ...r };
+}
+
+export function getScopeRealism(): ScopeRealism {
+  return { ...realism };
+}
+
+// Art choices for the microscope only. On the default curve the planned
+// finish should still look ripe, with room for the model's over-fermented
+// stage (~0.64) near 118% and the last tears through 160% of planned time.
+export function scopeProgress(fraction: number): number {
+  const f = max(0, min(1.6, fraction));
+  if (f <= 1) return 0.56 * f;
+  if (f <= 1.2) return 0.56 + (f - 1) * 0.45;
+  return 0.65 + (f - 1.2) * 0.875;
+}
+
 function fade(v: number) {
   const x = clamp(v);
   return x * x * (3 - 2 * x);
@@ -85,6 +107,8 @@ function makeOptics() {
       [35, silver, 0.1], [38, slate, 0], [49, silver, 0.19], [52, silver, 0.04], [60, pearl, 0.23],
       [62, slate, 0.02], [74, silver, 0.18], [77, slate, 0.01], [84, silver, 0.15], [88, silver, 0]),
     rodFog: radial([0, lilac, 0.65], [79, violet, 0.56], [138, violet, 0.32], [220, violet, 0]),
+    colony: linear(0, 844, [0, violet, 0.72], [0.32, lilac, 1], [0.59, 0xa783ee, 0.84],
+      [0.77, 0xe8bdeb, 0.93], [1, violet, 0.75]),
     poles: Skia.Shader.MakeLinearGradient(vec(-100, 0), vec(100, 0),
       [0xefbbef, 0xfff4ff, 0xac65e8, 0xd38aea, 0xa16ae3, 0xf7dff7, 0xe4a8ed]
         .map(rgb => color([0, rgb, 1])), [0, 0.14, 0.28, 0.51, 0.68, 0.86, 1], TileMode.Clamp),
@@ -92,8 +116,8 @@ function makeOptics() {
     broken: linear(-100, 100, [0, blue, 0.3], [0.45, 0x030815, 0.97], [0.64, 0x070819, 0.9], [1, aqua, 0.3]),
     glint: linear(-100, 100, [0, cream, 1], [0.13, honey, 0.32], [0.29, ember, 0], [0.72, ember, 0], [1, cream, 0.9]),
     glass: linear(-100, 100, [0, pearl, 1], [0.16, silver, 0.18], [0.33, slate, 0], [0.66, slate, 0], [1, pearl, 0.93]),
-    film: linear(-50, 900, [0, 0x231e28, 0.43], [0.28, 0x55321c, 0.14], [0.49, 0x481e1a, 0.20],
-      [0.74, 0x64321e, 0.14], [1, 0x241622, 0.43]),
+    film: linear(-50, 900, [0, 0x231e28, 0.58], [0.28, 0x603d29, 0.25], [0.49, 0x48211b, 0.30],
+      [0.74, 0x64321e, 0.25], [1, 0x241622, 0.56]),
     fibre: linear(0, 844, [0, honey, 0.32], [0.4, 0xffbf6c, 0.67], [0.68, honey, 0.43], [1, cream, 0.49]),
     gas: linear(0, 844, [0, 0x01020b, 1], [0.5, 0x02030a, 1], [1, 0x01010a, 1]),
     rim: Skia.Shader.MakeLinearGradient(vec(0, 0), vec(38, 83),
@@ -207,7 +231,7 @@ function point(row: number[]) {
   const [x, y, r, ratio, angle, z] = row;
   return new Float32Array([x, y, r * (1 + 0.16 * z), ratio, angle, z]);
 }
-export function buildScope(w: number, h: number) {
+export function buildScope(w: number, h: number, settings = getScopeRealism()) {
   const rand = randomSource();
   optics ??= makeOptics();
   const grains = lenses.map(point);
@@ -235,17 +259,24 @@ export function buildScope(w: number, h: number) {
     }
     return { pose, radii, halfLength };
   });
-  const lattice = partition(yeast.map(cell => cell.pose), grains, rods);
+  const poses = yeast.map(cell => cell.pose);
+  const lattice = partition(poses, grains, rods);
+  const crowd = colonies(lattice, poses, grains, settings.bacteria, rand);
   const aspect = (h * 390) / (w * 844);
   return {
     w, h, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
     grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
-    wave: { time: 0, phase: 0 },
+    wave: { time: 0, phase: 0 }, settings, crowd,
   };
 }
 
 export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState) {
-  return { ...field, foam: inflate(field.lattice, st) };
+  const population = new Float32Array([
+    0.48 + 0.52 * max(st.microbeActivity, st.acidity),
+    fade((st.acidity - 0.08) / 0.28),
+    fade((st.acidity - 0.48) / 0.46),
+  ]);
+  return { ...field, population, foam: inflate(field.lattice, st, field.settings) };
 }
 export type Scope = ReturnType<typeof layoutScope>;
 
@@ -269,16 +300,16 @@ function driftY(s: Scope, t: number) {
 
 // Enter the specimen's local coordinates. The caller restores the canvas.
 // Blend two fixed optical profiles as the focal plane sweeps over 11 s.
-function place(c: SkCanvas, s: Scope, pose: Float32Array, t: number, id: number, jitter: number) {
+function place(c: SkCanvas, s: Scope, pose: Float32Array, t: number, id: number, jitter: number, damping = 1) {
   const z = pose[5], clock = t * (1 + 0.19 * z);
   const n = id * 41 + t * 6.5;
-  const x = pose[0] + 0.14 * (driftX(s, clock) - driftX(s, t)) + jitter * noise(s.walk, n);
-  const y = pose[1] + 0.14 * (driftY(s, clock) - driftY(s, t)) + jitter * noise(s.walk, n + 13);
+  const x = pose[0] + damping * (0.14 * (driftX(s, clock) - driftX(s, t)) + jitter * noise(s.walk, n));
+  const y = pose[1] + damping * (0.14 * (driftY(s, clock) - driftY(s, t)) + jitter * noise(s.walk, n + 13));
   c.save();
   c.translate(x, y);
   // The lattice covers the viewport. Keep the specimens in proportion.
   c.scale(s.aspectX, s.aspectY);
-  c.rotate(pose[4] + jitter * noise(s.walk, n + 29) + 2 * noise(s.walk, id * 9 + t * 0.52), 0, 0);
+  c.rotate(pose[4] + damping * (jitter * noise(s.walk, n + 29) + 2 * noise(s.walk, id * 9 + t * 0.52)), 0, 0);
   const focus = 0.29 * sin(t * 0.57 + 0.36 * noise(s.walk, 514 + t * 0.32));
   return fade((abs(z - focus) - 0.08) / 0.81);
 }
@@ -313,7 +344,7 @@ function breathe(g: Patch, amplitude: number, pulse: number, tilt: number) {
   m[3] = 0.905 + 1.75 * m[1];
 }
 
-function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
+function drawFoam(c: SkCanvas, s: Scope, t: number) {
   const o = s.optics, f = s.foam;
   // Integrate the rate across layouts. Multiplying the entire elapsed
   // time by a new rate would jump the walls on every late progress step.
@@ -321,21 +352,21 @@ function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   clock.phase = t < clock.time ? t * f.rate : clock.phase + (t - clock.time) * f.rate;
   clock.time = t;
   const wave = clock.phase + 0.31 * noise(s.walk, 725 + t * 0.43);
-  c.drawPath(f.film, ink(o, o.film, 0.85 + st.glutenStrength * 0.15));
+  c.drawPath(f.film, ink(o, o.film, f.filmAlpha));
   for (let i = 0; i < f.groups.length; i++) {
     const g = f.groups[i];
     const sway = noise(s.walk, 83 * i + 47 + t * 0.39);
     const phase = wave - g.delay + 0.23 * sway;
     breathe(g, f.amplitude, sin(phase), sin(0.53 * phase + i + sway));
     stretch(c, g);
-    c.drawPath(g.fibres, ink(o, o.fibre, 0.39 + st.glutenStrength * 0.09));
+    c.drawPath(g.fibres, ink(o, o.fibre, f.fibreAlpha));
     c.restore();
   }
   // All fibres go underneath all cavities. Reuse the exact same motion for
   // the fill, its thin refractive rim and the travelling light on the rim.
   const pen = o.paint;
   for (let i = 0; i < f.groups.length; i++) {
-    const g = f.groups[i], shimmer = g.motion[3];
+    const g = f.groups[i], shimmer = g.motion[3] * f.gloss;
     stretch(c, g);
     c.drawPath(g.cells, ink(o, o.gas, 1, true));
     pen.setStyle(PaintStyle.Stroke);
@@ -349,7 +380,7 @@ function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
     c.drawPath(g.cells, ink(o, o.rim, shimmer));
     pen.setStyle(PaintStyle.Fill);
     // Slide just the tapered reflections along the lit shoulder's tangent.
-    const slide = (shimmer - 0.905) * 16;
+    const slide = (g.motion[3] - 0.905) * 16;
     c.translate(slide, -0.61 * slide);
     c.drawPath(g.light, ink(o, o.rim, 0.79 * shimmer));
     c.restore();
@@ -437,8 +468,37 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   }
 }
 
+// Three soft depth layers. Only these shared translations move, regardless
+// of population. The nested strokes feather each chain without a blur.
+function drawCrowd(c: SkCanvas, s: Scope, t: number) {
+  const o = s.optics, pen = o.paint;
+  const drift = s.settings.rodMotion ? 0.13 : 0.72;
+  pen.setStyle(PaintStyle.Stroke);
+  pen.setStrokeCap(StrokeCap.Round);
+  for (let i = 0; i < s.crowd.length; i++) {
+    const a = s.population[i] * (s.settings.bacteria ? 0.84 : 1.32);
+    if (a <= 0) continue;
+    const path = s.crowd[i].path;
+    c.save();
+    c.translate(drift * sin(t * 0.91 + 3 * i), drift * cos(t * 0.71 + 5 * i));
+    // Two diffuse layers and a slightly sharper late one. At most five
+    // strokes even with every cohort visible.
+    if (i < 2) {
+      pen.setStrokeWidth(4.9 - i * 0.7);
+      c.drawPath(path, ink(o, o.colony, a * 0.086));
+    }
+    pen.setStrokeWidth(2.4 - i * 0.18);
+    c.drawPath(path, ink(o, o.colony, a * (i === 2 ? 0.22 : 0.165)));
+    c.restore();
+  }
+  pen.setStrokeCap(StrokeCap.Butt);
+  pen.setStyle(PaintStyle.Fill);
+}
+
 function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolean) {
   const o = s.optics;
+  // Audit row 11. Keep only a damped jiggle in the non-motile option.
+  const damping = s.settings.rodMotion ? 0.14 : 1;
   const late = lateActivity(st);
   const density = 1 + st.microbeActivity * 5 + st.acidity * 6 + late * (3 + 6 * slowdown(st));
   const brightness = 0.75 * (0.42 + 0.58 * max(st.microbeActivity, st.acidity));
@@ -446,18 +506,18 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
     if ((i % 3 === 0) !== fast) continue;
     const a = brightness * fade(density - i);
     if (a < 0.01) continue;
-    const chain = s.rods[i], soft = place(c, s, chain.pose, t, 70 + i, 0.85);
+    const chain = s.rods[i], soft = place(c, s, chain.pose, t, 70 + i, 0.85, damping);
     const n = 13 * i;
-    if (fast) c.translate(3.5 * noise(s.walk, n + t * 1.5), noise(s.walk, n + 21 + t * 3.7));
+    if (fast && !s.settings.rodMotion) c.translate(3.5 * noise(s.walk, n + t * 1.5), noise(s.walk, n + 21 + t * 3.7));
     const width = 3.46 + 0.47 * cos(i);
     // Share the common bend between the ends of a long chain. Pivoting
     // at the first pole threw the last one into the contracting wall.
     const bend = chain.radii.length > 2 ? 5 * rad * noise(s.walk, n + t * 0.76) : 0;
-    c.translate(-chain.halfLength, -chain.halfLength * bend);
+    c.translate(-chain.halfLength, -chain.halfLength * bend * damping);
     let last = 0;
     for (let j = 0; j < chain.radii.length; j++) {
       const r = chain.radii[j];
-      const angle = 5 * noise(s.walk, n + j * 0.35 + t * 0.76) + 2.5 * noise(s.walk, n + j * 7 + t * 4);
+      const angle = damping * (5 * noise(s.walk, n + j * 0.35 + t * 0.76) + 2.5 * noise(s.walk, n + j * 7 + t * 4));
       c.rotate(angle - last, 0, 0);
       last = angle;
       c.translate(r * 1.06, 0);
@@ -476,7 +536,8 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
 
 export function drawScopeSlow(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   stage(c, s, t);
-  drawFoam(c, s, st, t);
+  drawFoam(c, s, t);
+  drawCrowd(c, s, t);
   drawStarch(c, s, st, t);
   drawRods(c, s, st, t, false);
   drawCells(c, s, st, t);

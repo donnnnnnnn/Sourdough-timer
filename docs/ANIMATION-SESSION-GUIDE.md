@@ -214,12 +214,20 @@ They flex at different times even with progress held steady.
   each, about 1.5 seconds on a 25-second scrub through bulk. The opening
   follows progress in both directions. The timer and dough model
   are unchanged.
-- Seven patches move with a wave that travels diagonally through the
-  field. Each stretches along a rotating axis and relaxes across it.
-  Gas pressure sets the amplitude. The seeded walk varies the timing
-  and rim light. A four-number scratch buffer per patch keeps the fibres,
-  gas and highlights aligned. Each merging pair stays in one patch so
-  its opening can flex without splitting. No paths are built per frame.
+- [Review 3](animation-ideas/scope/claude-review-3.md) strengthens the
+  diagonal wave. Each of seven patches expands most along an axis that
+  swings by ±6°. The perpendicular stretch is 24% as large. The pivots
+  keep crowded junctions clear. Long violet chains share their bend
+  between both ends. Each tearing pair still moves as one patch.
+- Pressure and gluten strength set the swell, from 0.7% at the start.
+  Damage and lost integrity soften and slow it late. A clock shared
+  across layouts advances the wave by elapsed time at the current rate
+  to avoid a jump when progress changes. Seeded noise varies the timing.
+  The fourth motion value brightens the rims on expansion and slides
+  the existing reflections along them. This costs one extra translation
+  per patch and a noise sample per visible long chain. The paths, draw
+  counts and resting gas cell geometry match `0866211`. The frame loop
+  reuses the clock and four motion values per patch.
 - The slow picture spends 50 draws on foam, up from eight in `d51c2ca`.
   One film spans the screen. Each patch draws its fibres, fills its dark
   cells, strokes the contours four times and adds reflections. The
@@ -259,8 +267,22 @@ the ranges were 287–302 and 244–287. At 85% with 87% hydration the peaks
 were 283 at 90°F and 261 at 65°F. A whole-grain bake with 90% hydration
 and flour strength 1 peaked at 285. The sweep checks all 201 progress
 steps forward and backward, site retention, four merges, independent
-patch motion and sampled specimen outlines against moving gas interiors
-at 55%, 85% and 97%.
+patch motion and sampled specimen outlines against moving gas interiors.
+
+The clearance check combines 480 poses per stage at 0.2 s intervals.
+It compares yeast, buds, starch and rod bodies (excluding glow) against
+each patch at full swell, rest and full contraction at five axis angles.
+The 4× coverage masks also check that separate patches keep a wall
+between gas interiors. Clearance is a conservative estimate in design
+points for those samples. The cycle lengths omit the small timing drift.
+
+| Bulk | Peak stretch | Cycle | Minimum sampled clearance |
+|------|-------------:|------:|--------------------------:|
+| 40% | ±4.11% | 5.07 s | 3.75 pt |
+| 55% | ±4.95% | 5.07 s | 2.50 pt |
+| 70% | ±5.12% | 5.07 s | 1.00 pt |
+| 85% | ±4.34% | 6.16 s | 1.50 pt |
+| 97% | ±4.21% | 6.35 s | 1.50 pt |
 
 The combined paths have many segments. Draw counts alone cannot predict
 Android frame pacing or glass readability. Those checks still need the

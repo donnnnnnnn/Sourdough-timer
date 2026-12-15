@@ -27,10 +27,80 @@ function load(file, deps = {}, extra = '') {
   return exports;
 }
 
+const maskWidth = W * 4, maskHeight = H * 4;
+function coveragePixels(C, canvas) {
+  const pixels = canvas.readPixels(0, 0, {
+    width: maskWidth, height: maskHeight, colorType: C.ColorType.RGBA_8888,
+    alphaType: C.AlphaType.Premul, colorSpace: C.ColorSpace.SRGB,
+  });
+  assert.equal(pixels.length, maskWidth * maskHeight * 4);
+  return pixels;
+}
+
+// Combine every sampled pose. Force each patch to both extremes
+// independently of the specimen clock, including axis sway.
+function checkExtremes(C, scope, specimen, progress, bodies) {
+  const { groups, amplitude, rate } = specimen.foam;
+  assert(amplitude >= 0.04 && amplitude <= 0.06);
+  assert(2 * Math.PI / rate >= 4 && 2 * Math.PI / rate <= 7);
+  const surface = C.MakeSurface(maskWidth, maskHeight), canvas = surface.getCanvas();
+  const paint = new C.Paint();
+  paint.setAntiAlias(true);
+  const distance = new Uint8Array(maskWidth * maskHeight).fill(255);
+  canvas.scale(4, 4);
+
+  for (const g of groups) {
+    canvas.clear(C.TRANSPARENT);
+    for (const pulse of [-1, 0, 1]) {
+      for (const tilt of [-1, -0.5, 0, 0.5, 1]) {
+        scope.breathe(g, amplitude, pulse, tilt);
+        scope.stretch(canvas, g);
+        canvas.drawPath(g.cells, paint);
+        canvas.restore();
+      }
+    }
+    const gas = coveragePixels(C, canvas);
+    for (let i = 0; i < distance.length; i++) {
+      if (!gas[4 * i + 3]) continue;
+      if (!distance[i]) assert.fail('wall lost between patches at ' + progress);
+      distance[i] = 0;
+    }
+  }
+
+  // Two passes give the Chebyshev distance to the nearest gas pixel.
+  // This underestimates diagonal gaps. Deduct a pixel for the two edges.
+  let nearest = 255;
+  for (const step of [1, -1]) {
+    const row = step * maskWidth;
+    for (let j = step > 0 ? 0 : distance.length - 1; j >= 0 && j < distance.length; j += step) {
+      const col = j % maskWidth, prev = j - row;
+      let d = distance[j];
+      if (col !== (step > 0 ? 0 : maskWidth - 1)) d = Math.min(d, 1 + distance[j - step]);
+      if (prev >= 0 && prev < distance.length) {
+        d = Math.min(d, 1 + distance[prev]);
+        if (col > 0) d = Math.min(d, 1 + distance[prev - 1]);
+        if (col < maskWidth - 1) d = Math.min(d, 1 + distance[prev + 1]);
+      }
+      distance[j] = d;
+      if (bodies[4 * j + 3]) nearest = Math.min(nearest, d);
+    }
+  }
+  const margin = (nearest - 1) / 4;
+  console.log(progress, 'peak', (100 * amplitude).toFixed(2) + '%', 'period',
+    (2 * Math.PI / rate).toFixed(2), 's, clearance >=', margin, 'pt');
+  assert(nearest < 255 && margin > 0, 'invalid specimen clearance at ' + progress);
+  paint.delete();
+  surface.dispose();
+}
+
 // Check the actual draw transforms, including jitter, buds and swimming.
 // Undo the common stage transform to sample in the gas path's coordinates.
 function checkPlacement(C, scope, field, dough) {
   const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
+  const coverage = C.MakeSurface(maskWidth, maskHeight), mask = coverage.getCanvas();
+  const paint = new C.Paint();
+  paint.setAntiAlias(true);
+  mask.scale(4, 4);
   let inverse, groups, checks = 0;
   const transforms = new Map();
   const probe = {
@@ -57,6 +127,11 @@ function checkPlacement(C, scope, field, dough) {
         else points.push(100 * dx, 100 * dy);
       }
       const body = M.multiply(inverse, c.getTotalMatrix());
+      mask.save();
+      mask.concat(body);
+      if (radius === 220) mask.drawPath(field.optics.capsule, paint);
+      else mask.drawCircle(0, 0, 100, paint);
+      mask.restore();
       for (const { cells } of groups) {
         const matrix = M.multiply(transforms.get(cells), body);
         const mapped = M.mapPoints(matrix, points.slice());
@@ -69,13 +144,20 @@ function checkPlacement(C, scope, field, dough) {
       checks++;
     },
   };
-  for (const progress of [0.55, 0.85, 0.97]) {
+  for (const group of field.lattice.groups) {
+    for (const i of group.indices) {
+      const { mate } = field.lattice.cells[i];
+      assert(mate < 0 || group.indices.includes(mate), 'tear spans patches');
+    }
+  }
+  for (const progress of [0.4, 0.55, 0.7, 0.85, 0.97]) {
+    mask.clear(C.TRANSPARENT);
     const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
     const specimen = scope.layoutScope(field, st);
     groups = specimen.foam.groups;
     transforms.clear();
     let initial;
-    for (let frame = 0; frame < 300; frame++) {
+    for (let frame = 0; frame < 480; frame++) {
       scope.drawScopeSlow(probe, specimen, st, frame / 5);
       scope.drawScopeFast(probe, specimen, st, frame / 5, 1);
       if (!frame) initial = [...transforms.values()];
@@ -88,7 +170,10 @@ function checkPlacement(C, scope, field, dough) {
         }
       }
     }
+    checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask));
   }
+  paint.delete();
+  coverage.dispose();
   surface.dispose();
   assert(checks > 0);
   console.log('Checked specimen placement on', checks, 'draws');
@@ -138,7 +223,7 @@ async function run() {
   const flags = load('components/perfFlags.ts', deps);
   const dough = load('model/doughState.ts', deps);
   deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
-  const scope = load('components/scopeScene.ts', deps);
+  const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch };');
   Object.assign(deps, { './perfFlags': flags, '../model/doughState': dough, './scopeScene': scope });
   const scene = load('components/SkiaFermentationScene.tsx', deps,
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms };');
@@ -176,6 +261,10 @@ async function run() {
       const id = String(Math.round(p * 100)).padStart(3, '0');
       const file = dir + '/p' + id + '-t' + t + '.png';
       console.log(file, 'original', original.draws, 'scope', sample.draws);
+      if (t === 0 && (p === 0.85 || p === 0.97)) {
+        const baseline = p === 0.85 ? 254 : 270;
+        assert(Math.abs(sample.draws - baseline) <= baseline * 0.1, 'review 3 draw budget');
+      }
       if (p === 0.85) assert(sample.draws <= Math.min(original.draws, budget));
       if (previous) assert(!sample.bytes.equals(previous), 'motion sample is frozen');
       previous = sample.bytes;

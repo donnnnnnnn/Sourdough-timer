@@ -240,6 +240,7 @@ export function buildScope(w: number, h: number) {
   return {
     w, h, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
     grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
+    wave: { time: 0, phase: 0 },
   };
 }
 
@@ -291,9 +292,8 @@ function stage(c: SkCanvas, s: Scope, t: number) {
   c.translate(-195, -422);
 }
 
-// Rotate the stretch axis as a wave crosses the field. The two directions
-// alternately pull and relax. Only the thin wall moves relative to the
-// organisms — the stage drift above still carries the entire specimen.
+// Both axes expand together, with most of the travel across the patch.
+// The smaller stretch along it keeps the ends of the long walls joined.
 type Patch = Scope['foam']['groups'][number];
 function stretch(c: SkCanvas, patch: Patch) {
   const m = patch.motion;
@@ -305,21 +305,28 @@ function stretch(c: SkCanvas, patch: Patch) {
   c.translate(-patch.x, -patch.y);
 }
 
+function breathe(g: Patch, amplitude: number, pulse: number, tilt: number) {
+  const m = g.motion;
+  m[0] = g.axis + 6 * tilt;
+  m[1] = amplitude * pulse;
+  m[2] = 0.24 * m[1];
+  m[3] = 0.905 + 1.75 * m[1];
+}
+
 function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const o = s.optics, f = s.foam;
-  const wave = t * 1.24 + 0.36 * noise(s.walk, 725 + t * 0.55);
-  const strength = 0.55 + 0.45 * f.pressure;
+  // Integrate the rate across layouts. Multiplying the entire elapsed
+  // time by a new rate would jump the walls on every late progress step.
+  const clock = s.wave;
+  clock.phase = t < clock.time ? t * f.rate : clock.phase + (t - clock.time) * f.rate;
+  clock.time = t;
+  const wave = clock.phase + 0.31 * noise(s.walk, 725 + t * 0.43);
   c.drawPath(f.film, ink(o, o.film, 0.85 + st.glutenStrength * 0.15));
   for (let i = 0; i < f.groups.length; i++) {
-    const g = f.groups[i], m = g.motion;
-    const phase = wave - 0.008 * g.y - 0.005 * g.x;
-    const sway = noise(s.walk, 83 * i + 47 + t * 0.74);
-    const pull = strength * (0.014 * sin(phase + 0.3 * sway) + 0.004 * sin(2.1 * phase + i));
-    const swell = strength * 0.005 * cos(phase * 0.68 + i);
-    m[0] = 21 * phase + 13 * sway + 17 * i;
-    m[1] = swell + pull;
-    m[2] = swell - pull;
-    m[3] = 0.91 + 0.055 * cos(phase * 2 - 0.35) + 0.025 * sway;
+    const g = f.groups[i];
+    const sway = noise(s.walk, 83 * i + 47 + t * 0.39);
+    const phase = wave - g.delay + 0.23 * sway;
+    breathe(g, f.amplitude, sin(phase), sin(0.53 * phase + i + sway));
     stretch(c, g);
     c.drawPath(g.fibres, ink(o, o.fibre, 0.39 + st.glutenStrength * 0.09));
     c.restore();
@@ -341,6 +348,9 @@ function drawFoam(c: SkCanvas, s: Scope, st: DoughState, t: number) {
     pen.setStrokeWidth(1.18);
     c.drawPath(g.cells, ink(o, o.rim, shimmer));
     pen.setStyle(PaintStyle.Fill);
+    // Slide just the tapered reflections along the lit shoulder's tangent.
+    const slide = (shimmer - 0.905) * 16;
+    c.translate(slide, -0.61 * slide);
     c.drawPath(g.light, ink(o, o.rim, 0.79 * shimmer));
     c.restore();
   }
@@ -440,7 +450,10 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
     const n = 13 * i;
     if (fast) c.translate(3.5 * noise(s.walk, n + t * 1.5), noise(s.walk, n + 21 + t * 3.7));
     const width = 3.46 + 0.47 * cos(i);
-    c.translate(-chain.halfLength, 0);
+    // Share the common bend between the ends of a long chain. Pivoting
+    // at the first pole threw the last one into the contracting wall.
+    const bend = chain.radii.length > 2 ? 5 * rad * noise(s.walk, n + t * 0.76) : 0;
+    c.translate(-chain.halfLength, -chain.halfLength * bend);
     let last = 0;
     for (let j = 0; j < chain.radii.length; j++) {
       const r = chain.radii[j];

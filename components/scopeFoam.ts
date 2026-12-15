@@ -29,15 +29,16 @@ const seams = [[14, 17, 0.70], [5, 9, 0.79], [21, 24, 0.865], [10, 13, 0.91]];
 
 // Adjacent patches share a traveling strain wave. Keep both sides of
 // each tear in the same patch, so even a hairline opening stays joined.
-// For each group use a pivot near its centre to bound motion at the rim.
+// Centre for wave timing and fibre placement, then a pivot and stretch
+// axis (degrees) chosen to give the crowded junctions less travel.
 const patches = [
-  [63, 174, 0, 1, 4, 8, 11],
-  [220, 127, 2, 5, 6, 9],
-  [383, 180, 3, 7, 10, 13],
-  [38, 524, 14, 15, 17, 20],
-  [266, 452, 12, 16, 18, 19],
-  [130, 752, 21, 23, 24, 26],
-  [376, 746, 22, 25, 27],
+  [63, 174, 90, 240, 0, 0, 1, 4, 8, 11],
+  [220, 127, 245, 120, -15, 2, 5, 6, 9],
+  [383, 180, 360, 230, 6, 3, 7, 10, 13],
+  [38, 524, 75, 500, 15, 14, 15, 17, 20],
+  [266, 452, 230, 485, 35, 12, 16, 18, 19],
+  [130, 752, 174, 720, 62, 21, 23, 24, 26],
+  [376, 746, 363, 746, -20, 22, 25, 27],
 ];
 
 function smooth(t: number) {
@@ -133,8 +134,8 @@ export function partition(yeast: Float32Array[], grains: Float32Array[],
   film.lineTo(440, 894);
   film.lineTo(-50, 894);
   film.close();
-  const groups = patches.map(([x, y, ...indices]) => ({
-    x, y, indices, walls: [] as Float32Array[],
+  const groups = patches.map(([x, y, pivotX, pivotY, axis, ...indices]) => ({
+    x, y, pivotX, pivotY, axis, indices, walls: [] as Float32Array[],
   }));
   for (const wall of boundaries(seeds)) {
     const [x, y] = wall;
@@ -338,9 +339,15 @@ export function inflate(field: Lattice, st: DoughState) {
       }
     }
     return {
-      x: group.x, y: group.y, motion: new Float32Array(4),
+      x: group.pivotX, y: group.pivotY, axis: group.axis,
+      delay: 0.007 * group.y + 0.008 * group.x, motion: new Float32Array(4),
       cells: cells.detach(), light: light.detach(), fibres: fibres.detach(),
     };
   });
-  return { film: field.film, groups, pressure };
+  // Visual timing only. The same pressure that inflates the contours
+  // drives the wave, easing back as the last walls give way.
+  const slack = smooth((damage - 0.58) / 0.22);
+  const amplitude = (0.007 + 0.047 * pressure * (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.16 * slack);
+  const rate = 1.24 - 0.25 * slack;
+  return { film: field.film, groups, pressure, amplitude, rate };
 }

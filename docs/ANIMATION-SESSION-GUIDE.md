@@ -180,80 +180,80 @@ strands and culling off. This check does not measure Android frame pacing.
 ## Astra round 2 — `scope` (off by default)
 
 Long-press **· perf ·**, choose **sim bulk 85%**, then tap **scope**.
-Watch the gold cells come into focus, the violet chains flex, and the
-bright edge of the large bubble move past its neighbors. At 97% a second
-large cap fills the right edge, more rods appear between the bubbles,
-the gluten has pulled apart and fewer buds remain. Check 85% and 97% with
-scope off → on → off, both still and scrolling. Keep the other chips
-fixed. Check the first tap separately, then compare fps, worst ms,
-late/s, hitch/s and JS work at similar panes/s after three seconds.
+Look for a tall opening above the central gold cells. At 97% another
+pair joins below them and the right edge opens up. The violet chains
+flex along the walls. Check scope off → on → off at each stage, both
+still and scrolling. Keep the other chips fixed. Check the first tap
+separately, then compare fps, worst ms, late/s, hitch/s and JS work
+at similar panes/s after three seconds.
 
 ### How it draws
 
-- `components/scopeScene.ts` builds a stable field when enabled or resized.
-  Typed arrays hold the poses, grain offsets, seeded random walk and
-  bubble scratch space. The same layout follows each progress step.
-  Nine mother cells and up to four buds fit at peak. The size estimates
-  follow the round 2 brief and carry verification notes in the source.
-  Only the README was available in `docs/references/`. The timing and
-  motion are art choices. The scene only reads the existing dough state.
-- The slow picture carries silver starch, gluten, yeast and most rods.
-  Strength and wall integrity control eight sheets of film. As damage
-  rises each sheet fades from two paths (film and veins) to one path
-  of loose ends. Both poses draw during the transition. Each large
-  granule shares one path for its rim highlight and surface specks.
-  Available sugar reveals chipped rims. Activity, fermentation and
-  remaining sugar control yeast fullness and buds. Acidity and activity
-  control rod density. The violet rods use 75% of their earlier peak
-  opacity. Layout varies their lengths by up to 20% within each chain
-  and stores the distances between joints.
-- Every fast picture adds swimming rods and gas pockets. Both passes
-  sample up to 26 gas pockets to displace nearby organisms. Retained
-  gas falls late in the default bake. To show the film opening, damage,
-  acidity and slowing activity at low sugar expose more of each pocket.
-  Four small rims move toward larger neighbors and fade into them.
-  These are visual choices from [Claude’s review](animation-ideas/scope/claude-review-1.md).
-  The dough model stays unchanged. The
-  final circular vignette darkens the edges with source-over blending.
-  Idle mode adds one black wash. Glass panes replay the published picture
-  as before. Reduce Motion uses the existing 7.5 s still.
-- A signed depth changes size and drift speed. Cubic interpolation of
-  a seeded walk varies the drift, jitter, chain flex, bubble motion and
-  focus timing without allocating per frame. The focus sweeps over
-  roughly 11 seconds, mixing sharp and diffuse gradient profiles. This
-  costs up to two body draws per object. The largest bubbles include
-  a violet edge in the same shader. The scene reuses one scratch paint,
-  cached gradients and paths, without mask filters or recorded blur.
-  The original scene's glow, strand, ring, cull, film, bend and grain
-  settings still apply when scope is off.
+- [Claude’s second review](animation-ideas/scope/claude-review-2.md)
+  replaces the separate bubbles and gluten sheets with a single foam.
+  The scene compresses the gas cells to fit the eyepiece. Sizes and
+  timing are illustrative. Only the README is in `docs/references/`,
+  so the source marks the science for verification.
+- In `components/scopeScene.ts`, `buildScope(width, height)` creates the
+  field once on enable or resize. `components/scopeFoam.ts` relaxes 28
+  jittered sites, including sites beyond the edges. Weighted Voronoi
+  boundaries guide the fibres. The contour limits reserve room for
+  starch, yeast, buds and moving chains. Typed arrays hold the radii,
+  wall segments, poses, grain offsets and random walk.
+- Call `layoutScope(field, st)` when the dough state changes, normally
+  every 0.5% of progress. It rebuilds three paths for the whole field.
+  One contour path serves both dark interiors and luminous rims. The
+  others hold the reflections and fibres. Inflation follows retained
+  gas and the opening of the matrix as damage rises and integrity falls.
+  Four selected walls thin and pull apart over six percentage points
+  each, about 1.5 seconds on a 25-second scrub through bulk. The opening
+  follows progress in both directions and holds still at fixed progress.
+  The timer and dough model are unchanged.
+- The slow picture spends eight draws on foam. It paints the translucent
+  film and fibres, fills the dark cells, strokes their shared path four
+  times for scattered light and draws the reflections. Each recording
+  varies the stage transform and shimmer using the cached walk. The
+  other slow draws cover silver starch, most rods and gold yeast. Up to
+  nine mothers and four buds fit at peak. Sugar reveals chipped starch.
+  Activity, fermentation and sugar affect fullness and budding. Acidity,
+  activity and late damage affect the visible rod population.
+- The fast picture adds swimming rods, a source-over vignette and, when
+  idle, a black wash. Both pictures use the same stage motion, with
+  bounded parallax and jitter. The focus sweeps over roughly 11 seconds,
+  mixing sharp and diffuse gradient profiles at up to two body draws
+  per specimen. The scene reuses one scratch paint, cached shaders and
+  paths without mask filters or recorded blur. Panes replay the same
+  picture. Reduce Motion uses the existing 7.5 s still. With scope off,
+  all original scene chips work as before.
 
 ### CanvasKit check
 
 Run `node tools/scope-check.cjs --sweep` from the repository root.
 It replays both recorded layers on black, checks the [six stills](animation-ideas/scope/)
 and counts primitive draws. Use `--write` to regenerate the PNGs.
-The field is 390 × 844 pt at 2×, with default inputs, no folds and
-default chips except scope. These totals include both full passes and
-exclude the picture wrapper and glass panes.
+The field is 390 × 844 pt at 2× with default inputs and no folds.
+Totals include both full passes and exclude the wrapper and glass panes.
 
-| Bulk | Time (s) | Original | Scope |
-|------|---------:|---------:|------:|
-| 6%   | 0   | 125 | 121 |
-| 40%  | 0   | 449 | 236 |
-| 85%  | 0   | 416 | 253 |
-| 85%  | 0.5 | 416 | 259 |
-| 85%  | 1   | 416 | 269 |
-| 97%  | 0   | 301 | 279 |
+| Bulk | Time (s) | Original | Scope at b7b6256 | Scope with foam |
+|------|---------:|---------:|-----------------:|----------------:|
+| 6%   | 0   | 125 | 121 | 104 |
+| 40%  | 0   | 449 | 236 | 192 |
+| 85%  | 0   | 416 | 253 | 212 |
+| 85%  | 0.5 | 416 | 259 | 226 |
+| 85%  | 1   | 416 | 269 | 230 |
+| 97%  | 0   | 301 | 279 | 228 |
 
 Across 1,800 samples per stage (one minute at 30 samples/s), 85% ranged
-from 393–420 draws in the original and 231–273 in scope. At 97% the
-ranges were 287–302 and 254–294. The sweep also checks the 292-draw
-limit at 85% with three variations on the default recipe. At 87% hydration
-the peaks were 286 draws at 90°F and 262 at 65°F. A whole-grain bake
-with 90% hydration and flour strength 1 peaked at 288.
-Large gradients cover more pixels
-and the texture paths contain many small contours. Pixel 9 measurements
-are still needed to assess frame pacing and glass readability.
+from 393–420 draws in the original and 187–231 with foam. At 97% the
+ranges were 287–302 and 202–245. At 85% with 87% hydration the peaks
+were 241 at 90°F and 219 at 65°F. A whole-grain bake with 90% hydration
+and flour strength 1 peaked at 243. The sweep also checks all 201 progress
+steps forward and backward, site retention, four merges, and sampled
+body outlines against gas interiors at 55%, 85% and 97%.
+
+The combined paths have many segments. Draw counts alone cannot predict
+Android frame pacing or glass readability. Those checks still need the
+Pixel 9.
 
 ---
 

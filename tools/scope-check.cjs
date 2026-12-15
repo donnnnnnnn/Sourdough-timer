@@ -8,7 +8,7 @@ const ts = require('typescript');
 const init = require('canvaskit-wasm');
 
 const W = 390, H = 844;
-const budget85 = 292;
+const budget = 292;
 const dir = 'docs/animation-ideas/scope';
 const write = process.argv.includes('--write');
 
@@ -25,6 +25,50 @@ function load(file, deps = {}, extra = '') {
   const exports = {};
   Function('require', 'exports', outputText)(name => deps[name] ?? {}, exports);
   return exports;
+}
+
+// Check the actual draw transforms, including jitter, buds and swimming.
+// Undo the common stage transform to sample in the gas path's coordinates.
+function checkPlacement(C, scope, field, dough) {
+  const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
+  let inverse, gas, checks = 0;
+  const probe = {
+    save: () => c.save(), restore: () => c.restore(),
+    rotate: a => c.rotate(a, 0, 0), scale: (x, y) => c.scale(x, y),
+    translate(x, y) {
+      c.translate(x, y);
+      if (c.getSaveCount() === 2) inverse = M.invert(c.getTotalMatrix());
+    },
+    drawPath() {},
+    drawCircle(x, y, radius) {
+      // The 154, 180 and 220 discs include optical halos. Probe the body
+      // at radius 100 for starch and yeast, or the capsule for a rod.
+      if (radius !== 154 && radius !== 180 && radius !== 220) return;
+      const points = [0, 0];
+      for (let k = 0; k < 16; k++) {
+        const dx = Math.cos(k * Math.PI / 8), dy = Math.sin(k * Math.PI / 8);
+        if (radius === 220) points.push(30 * dx + 70 * Math.sign(dx), 89 * dy);
+        else points.push(100 * dx, 100 * dy);
+      }
+      const mapped = M.mapPoints(M.multiply(inverse, c.getTotalMatrix()), points);
+      for (let j = 0; j < points.length; j += 2) {
+        assert(!gas.contains(mapped[j], mapped[j + 1]), 'gas overlaps body at ' + mapped.slice(0, 2));
+      }
+      checks++;
+    },
+  };
+  for (const progress of [0.55, 0.85, 0.97]) {
+    const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
+    const specimen = scope.layoutScope(field, st);
+    gas = specimen.foam.cells;
+    for (let frame = 0; frame < 300; frame++) {
+      scope.drawScopeSlow(probe, specimen, st, frame / 5);
+      scope.drawScopeFast(probe, specimen, st, frame / 5, 1);
+    }
+  }
+  surface.dispose();
+  assert(checks > 0);
+  console.log('Checked specimen placement on', checks, 'draws');
 }
 
 async function run() {
@@ -70,17 +114,18 @@ async function run() {
   };
   const flags = load('components/perfFlags.ts', deps);
   const dough = load('model/doughState.ts', deps);
+  deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
   const scope = load('components/scopeScene.ts', deps);
   Object.assign(deps, { './perfFlags': flags, '../model/doughState': dough, './scopeScene': scope });
   const scene = load('components/SkiaFermentationScene.tsx', deps,
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms };');
   assert.equal(flags.getPerfFlags().scope, false);
-  const specimen = { scope: scope.buildScope(W, H) };
+  const field = scope.buildScope(W, H);
 
   function render(progress, time, enabled) {
     flags.setPerfFlags({ scope: enabled });
     const st = Object.freeze(dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []));
-    const layout = enabled ? specimen : scene.buildLayout(st, W, H);
+    const layout = enabled ? { scope: scope.layoutScope(field, st) } : scene.buildLayout(st, W, H);
     const cache = scene.makeSlowPicCache();
     draws = 0;
     const pic = scene.recordScenePicture({ st, layout, W, H, progress, dim: 1 }, time, cache);
@@ -108,7 +153,7 @@ async function run() {
       const id = String(Math.round(p * 100)).padStart(3, '0');
       const file = dir + '/p' + id + '-t' + t + '.png';
       console.log(file, 'original', original.draws, 'scope', sample.draws);
-      if (p === 0.85) assert(sample.draws <= Math.min(original.draws, budget85));
+      if (p === 0.85) assert(sample.draws <= Math.min(original.draws, budget));
       if (previous) assert(!sample.bytes.equals(previous), 'motion sample is frozen');
       previous = sample.bytes;
       if (write) fs.writeFileSync(file, sample.bytes);
@@ -119,46 +164,75 @@ async function run() {
   // Count both complete passes across a minute of motion without rasterizing
   // thousands of PNGs. The scope chip leaves all original chip settings alone.
   if (!process.argv.includes('--sweep')) return;
+  checkPlacement(C, scope, field, dough);
+
+  // Scrub every half-percent both ways. Each original site stays in gas,
+  // and contours can disappear only in four reversible pairwise merges.
+  const samples = [];
+  let previousCount = field.lattice.cells.length;
+  for (let i = 0; i <= 400; i++) {
+    const step = Math.min(i, 400 - i);
+    const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
+    const { cells, fibres, light } = scope.layoutScope(field, st).foam;
+    const cmds = cells.toCmds();
+    assert(cmds.every(Number.isFinite));
+    for (const { x, y } of field.lattice.cells) assert(cells.contains(x, y), 'lost site at ' + step);
+    if (i <= 200) {
+      const count = cells.toSVGString().split('M').length - 1;
+      assert(count === previousCount || count === previousCount - 1);
+      previousCount = count;
+      samples.push(cmds);
+    } else {
+      assert.deepEqual(cmds, samples[step], 'path changed on reverse scrub at ' + step);
+    }
+    cells.delete();
+    fibres.delete();
+    light.delete();
+  }
+  assert.equal(previousCount, field.lattice.cells.length - 4);
+  console.log('Reversible foam at 201 progress steps, four merges');
+
   const noop = () => {};
   const count = () => { draws++; };
   const counter = {
     save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
     drawCircle: count, drawLine: count, drawPath: count, drawColor: count,
   };
-  function countScope(st, t) {
+  function countScope(specimen, st, t) {
     draws = 0;
-    scope.drawScopeSlow(counter, specimen.scope, st, t);
-    scope.drawScopeFast(counter, specimen.scope, st, t, 1);
+    scope.drawScopeSlow(counter, specimen, st, t);
+    scope.drawScopeFast(counter, specimen, st, t, 1);
     return draws;
   }
   for (const p of [0.85, 0.97]) {
     const st = Object.freeze(dough.computeDoughState(p, dough.DEFAULT_INPUTS, []));
     const original = scene.buildLayout(st, W, H);
     const before = [], after = [];
+    const specimen = scope.layoutScope(field, st);
     for (let frame = 0; frame < 1800; frame++) {
       const t = frame / 30;
       draws = 0;
       scene.drawSlowOrganisms(counter, st, original, W, H, t, 1);
       scene.drawFastOrganisms(counter, st, original, W, H, t, 1);
       before.push(draws);
-      after.push(countScope(st, t));
-      if (p === 0.85) assert(after[frame] <= Math.min(budget85, before[frame]), 'over budget at ' + t);
+      after.push(countScope(specimen, st, t));
+      assert(after[frame] <= Math.min(budget, before[frame]), 'over budget at ' + t);
     }
     console.log(p, 'original', Math.min(...before), Math.max(...before),
       'scope', Math.min(...after), Math.max(...after));
   }
-  // Warm and whole-grain recipes can expose more pockets at the same
-  // progress. Also exercise a cooler bake with more intact sheets.
+  // Vary activity, damage and retained gas at the same progress.
   for (const recipe of [
     { tempF: 90, hydration: 0.87 },
     { wholeGrain: 1, hydration: 0.90, flourStrength: 1 },
     { tempF: 65, hydration: 0.87 },
   ]) {
     const st = Object.freeze(dough.computeDoughState(0.85, { ...dough.DEFAULT_INPUTS, ...recipe }, []));
+    const specimen = scope.layoutScope(field, st);
     let peak = 0;
-    for (let frame = 0; frame < 1800; frame++) peak = Math.max(peak, countScope(st, frame / 30));
+    for (let frame = 0; frame < 1800; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 30));
     console.log('85% peak', peak, recipe);
-    assert(peak <= budget85, 'over budget for ' + JSON.stringify(recipe));
+    assert(peak <= budget, 'over budget for ' + JSON.stringify(recipe));
   }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

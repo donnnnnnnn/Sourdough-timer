@@ -100,7 +100,7 @@ import {
   subscribePerfFlags,
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
-import { buildScope, drawScopeFast, drawScopeSlow, type Scope } from './scopeScene';
+import { buildScope, layoutScope, drawScopeFast, drawScopeSlow, type Scope } from './scopeScene';
 
 /** Clock position the scene freezes at when Reduce Motion is on (seconds). */
 const STILL_FRAME_SEC = 7.5;
@@ -1730,13 +1730,11 @@ export function SkiaFermentationScene({
   // Per-organism CONSTANTS (positions, seeds, poses, gluten topology, protease
   // attack targets) — computed ONCE per state/size, NOT per frame. This is the
   // main performance lever: the hot per-frame path only layers motion on top.
-  // Scope keeps the same specimen across progress steps. Its paths and
-  // particle tables depend only on size. Skip them entirely when it is off.
-  const scopeLayout = useMemo(
-    () => flags.scope ? { scope: buildScope(W, H) } : null,
-    [flags.scope, W, H],
-  );
-  const layout = useMemo(() => scopeLayout ?? buildLayout(st, W, H), [scopeLayout, st, W, H]);
+  // Keep the same seeds across progress steps. Only the combined foam
+  // paths change with the dough state, outside both picture recorders.
+  const field = useMemo(() => flags.scope ? buildScope(W, H) : null, [flags.scope, W, H]);
+  const layout = useMemo(() => field ? { scope: layoutScope(field, st) } : buildLayout(st, W, H),
+    [field, st, W, H]);
 
   // Both renderer paths share one animation clock design (JS thread,
   // requestAnimationFrame, 60fps gate with a FRAME_MS−1 epsilon — the old

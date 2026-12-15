@@ -138,6 +138,16 @@ including on pane replay. The gradient covers a disc of radius 1.6 times
 the bubble radius. It replaces the fill and one masked stroke (or one
 gradient ring with `ring:grad`). Other rings still follow the ring chip.
 
+### `bend` — curved violet chains
+
+Watch the ends of a long violet chain as it turns. Each rod follows the
+local slope of the same curve that places its center. A split rod’s two
+halves and dividing line turn together. Centers, counts, paths of the green
+specks and division state stay unchanged. Layout stores one angle per rod.
+Slow recordings share one sine/cosine pair per chain for center placement
+and use an extra pair only for an angled split rod. The same rotations
+are recorded with new angles. Draw and blur counts stay fixed on replay.
+
 ---
 
 ## Build #26 — where the frame time actually goes (September 2026)

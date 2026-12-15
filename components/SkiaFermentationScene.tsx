@@ -238,6 +238,7 @@ let GLOW_GRAD = false; // halo(): gradient-disc substitution instead of MaskFilt
 let RING_GRAD = false; // ring(): gradient-annulus substitution instead of MaskFilter
 let STRAND_STACK = false; // drawStrand(): 3 stacked strokes instead of MaskFilter
 let BUBBLE_FILM = false;
+let LAB_BEND = false;
 let A_FLOOR = 0.002; // dot/halo/ring skip threshold (cull flag raises it)
 let ORB_FLOOR = 0; // glowOrb both-channels skip threshold
 function syncPerfMirrors() {
@@ -246,6 +247,7 @@ function syncPerfMirrors() {
   RING_GRAD = f.ring === 'grad';
   STRAND_STACK = f.strand === 'stack';
   BUBBLE_FILM = f.film;
+  LAB_BEND = f.bend;
   A_FLOOR = f.cull ? 0.012 : 0.002;
   ORB_FLOOR = f.cull ? 0.008 : 0;
 }
@@ -579,6 +581,7 @@ interface LabChain {
   br: number;
   bright: number;
   curve: number;
+  tangent: Float32Array; // radians relative to chain axis, indexed by rod
   swayP: number;
   driftP: number;
   rotSpeed: number;
@@ -769,7 +772,7 @@ function buildLAB(st: DoughState, W: number, H: number): LabChain[] {
     const beads = 2 + Math.floor(rng() * 4); // 2..5 (doublet → long chain)
     // one chain in ~three is caught mid-division (a bead with a septum)
     const fissionBead = rng() < 0.34 ? Math.floor(rng() * beads) : -1;
-    out.push({
+    const chain: LabChain = {
       x: lerp(38, W - 38, rng()),
       y: lerp(50, H - 50, rng()),
       seed: (i + 1) / (chains + 1),
@@ -779,12 +782,20 @@ function buildLAB(st: DoughState, W: number, H: number): LabChain[] {
       br: lerp(4.5, 6.5, rng()),
       bright,
       curve: (rng() * 2 - 1) * 0.06, // gentle chain curvature
+      tangent: new Float32Array(beads),
       swayP: lerp(4.0, 5.4, rng()),
       driftP: lerp(4.8, 6.2, rng()),
       rotSpeed: (rng() * 2 - 1) * 0.09,
       fissionBead,
       twkP: lerp(2.6, 4.0, rng()),
-    });
+    };
+    // Centerline y = curve * x². Its slope is fixed in chain space.
+    const step = chain.br * 1.5;
+    for (let b = 0; b < beads; b++) {
+      const along = (b - (beads - 1) / 2) * step;
+      chain.tangent[b] = Math.atan(2 * chain.curve * along);
+    }
+    out.push(chain);
   }
   return out;
 }
@@ -1188,21 +1199,24 @@ function drawLAB(canvas: any, layout: SceneLayout, st: DoughState, time: number)
     const step = ch.br * 1.5;
     const cx = ch.x + d.dx + fl.fx;
     const cy = ch.y + d.dy + fl.fy;
-    const angDeg = baseAng * (180 / Math.PI);
+    const ca = Math.cos(baseAng);
+    const sa = Math.sin(baseAng);
     for (let b = 0; b < ch.beads; b++) {
       const along = (b - (ch.beads - 1) / 2) * step;
       const bend = along * along * ch.curve;
-      const ca = Math.cos(baseAng);
-      const sa = Math.sin(baseAng);
       const x = cx + ca * along - sa * bend;
       const y = cy + sa * along + ca * bend;
+      const rodAngle = LAB_BEND ? baseAng + ch.tangent[b] : baseAng;
+      const angDeg = rodAngle * (180 / Math.PI);
       const poleBoost = b === 0 || b === ch.beads - 1 ? 1.25 : 1.0;
 
       if (b === ch.fissionBead) {
         // mid-division: two sub-orbs with a pinched septum
         const sep = ch.br * 0.55;
-        const ox = ca * sep * 0.5;
-        const oy = sa * sep * 0.5;
+        const ux = LAB_BEND ? Math.cos(rodAngle) : ca;
+        const uy = LAB_BEND ? Math.sin(rodAngle) : sa;
+        const ox = ux * sep * 0.5;
+        const oy = uy * sep * 0.5;
         halo(canvas, x, y, ch.br * 1.7, P.lab, 0.12 * bright, ch.br);
         // each half is a capsule
         canvas.save();
@@ -1218,10 +1232,10 @@ function drawLAB(canvas: any, layout: SceneLayout, st: DoughState, time: number)
         glowOrb(canvas, 0, 0, ch.br * 0.72, P.labHot, P.lab, 0.8 * bright, 0.5 * bright);
         canvas.restore();
         // faint septum constriction line
-        const sx1 = x - sa * ch.br * 0.6;
-        const sy1 = y + ca * ch.br * 0.6;
-        const sx2 = x + sa * ch.br * 0.6;
-        const sy2 = y - ca * ch.br * 0.6;
+        const sx1 = x - uy * ch.br * 0.6;
+        const sy1 = y + ux * ch.br * 0.6;
+        const sx2 = x + uy * ch.br * 0.6;
+        const sy2 = y - ux * ch.br * 0.6;
         const sp = additivePaint();
         sp.setColor(col(P.labHot, 0.2 * bright));
         sp.setStrokeWidth(0.8);

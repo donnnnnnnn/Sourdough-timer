@@ -216,6 +216,12 @@ export function PerfHud() {
             onPress={() => setPerfFlags({ film: !flags.film })}
           />
           <Chip
+            label="bend"
+            value={flags.bend ? 'on' : 'off'}
+            accent={flags.bend}
+            onPress={() => setPerfFlags({ bend: !flags.bend })}
+          />
+          <Chip
             label="sim"
             value={flags.demoProgress === null ? 'live' : `bulk ${Math.round(flags.demoProgress * 100)}%`}
             accent={flags.demoProgress !== null}

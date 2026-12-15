@@ -181,8 +181,9 @@ strands and culling off. This check does not measure Android frame pacing.
 
 Long-press **· perf ·**, choose **sim bulk 85%**, then tap **scope**.
 Watch the gold cells come into focus, the violet chains flex, and the
-bright edge of the large bubble move past its neighbors. At 97% the
-gluten has pulled apart and fewer buds remain. Check 85% and 97% with
+bright edge of the large bubble move past its neighbors. At 97% a second
+large cap fills the right edge, more rods appear between the bubbles,
+the gluten has pulled apart and fewer buds remain. Check 85% and 97% with
 scope off → on → off, both still and scrolling. Keep the other chips
 fixed. Check the first tap separately, then compare fps, worst ms,
 late/s, hitch/s and JS work at similar panes/s after three seconds.
@@ -196,17 +197,29 @@ late/s, hitch/s and JS work at similar panes/s after three seconds.
   follow the round 2 brief and carry verification notes in the source.
   Only the README was available in `docs/references/`. The timing and
   motion are art choices. The scene only reads the existing dough state.
-- The slow picture carries wheat starch, gluten, yeast and most rods.
-  Strength and wall integrity control the film, damage retracts the two
-  halves of each span and available sugar reveals chipped starch rims.
-  Activity and fermentation control yeast and buds. Acidity and activity
-  control rod density. Fine cell texture and fibres use prebuilt paths.
+- The slow picture carries silver starch, gluten, yeast and most rods.
+  Strength and wall integrity control eight sheets of film. As damage
+  rises each sheet fades from two paths (film and veins) to one path
+  of loose ends. Both poses draw during the transition. Each large
+  granule shares one path for its rim highlight and surface specks.
+  Available sugar reveals chipped rims. Activity, fermentation and
+  remaining sugar control yeast fullness and buds. Acidity and activity
+  control rod density. The violet rods use 75% of their earlier peak
+  opacity. Layout varies their lengths by up to 20% within each chain
+  and stores the distances between joints.
 - Every fast picture adds swimming rods and gas pockets. Both passes
-  sample the same gas-driven radii to displace nearby organisms. The
+  sample up to 26 gas pockets to displace nearby organisms. Retained
+  gas falls late in the default bake. To show the film opening, damage,
+  acidity and slowing activity at low sugar expose more of each pocket.
+  Four small rims move toward larger neighbors and fade into them.
+  These are visual choices from [Claude’s review](animation-ideas/scope/claude-review-1.md).
+  The dough model stays unchanged. The
   final circular vignette darkens the edges with source-over blending.
   Idle mode adds one black wash. Glass panes replay the published picture
   as before. Reduce Motion uses the existing 7.5 s still.
-- A signed depth changes size and drift speed. The focus sweeps over
+- A signed depth changes size and drift speed. Cubic interpolation of
+  a seeded walk varies the drift, jitter, chain flex, bubble motion and
+  focus timing without allocating per frame. The focus sweeps over
   roughly 11 seconds, mixing sharp and diffuse gradient profiles. This
   costs up to two body draws per object. The largest bubbles include
   a violet edge in the same shader. The scene reuses one scratch paint,
@@ -225,17 +238,20 @@ exclude the picture wrapper and glass panes.
 
 | Bulk | Time (s) | Original | Scope |
 |------|---------:|---------:|------:|
-| 6%   | 0   | 125 | 159 |
-| 40%  | 0   | 449 | 290 |
-| 85%  | 0   | 416 | 292 |
-| 85%  | 0.5 | 416 | 294 |
-| 85%  | 1   | 416 | 306 |
-| 97%  | 0   | 301 | 271 |
+| 6%   | 0   | 125 | 121 |
+| 40%  | 0   | 449 | 236 |
+| 85%  | 0   | 416 | 253 |
+| 85%  | 0.5 | 416 | 259 |
+| 85%  | 1   | 416 | 269 |
+| 97%  | 0   | 301 | 279 |
 
 Across 1,800 samples per stage (one minute at 30 samples/s), 85% ranged
-from 393–420 draws in the original and 270–308 in scope. At 97% the
-ranges were 287–302 and 247–285. Early bulk costs more draws because the
-starch and film are already present. Large gradients cover more pixels
+from 393–420 draws in the original and 231–273 in scope. At 97% the
+ranges were 287–302 and 254–294. The sweep also checks the 292-draw
+limit at 85% with three variations on the default recipe. At 87% hydration
+the peaks were 286 draws at 90°F and 262 at 65°F. A whole-grain bake
+with 90% hydration and flour strength 1 peaked at 288.
+Large gradients cover more pixels
 and the texture paths contain many small contours. Pixel 9 measurements
 are still needed to assess frame pacing and glass readability.
 

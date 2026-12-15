@@ -8,6 +8,7 @@ const ts = require('typescript');
 const init = require('canvaskit-wasm');
 
 const W = 390, H = 844;
+const budget85 = 292;
 const dir = 'docs/animation-ideas/scope';
 const write = process.argv.includes('--write');
 
@@ -107,7 +108,7 @@ async function run() {
       const id = String(Math.round(p * 100)).padStart(3, '0');
       const file = dir + '/p' + id + '-t' + t + '.png';
       console.log(file, 'original', original.draws, 'scope', sample.draws);
-      if (p === 0.85) assert(sample.draws <= original.draws && sample.draws <= 414);
+      if (p === 0.85) assert(sample.draws <= Math.min(original.draws, budget85));
       if (previous) assert(!sample.bytes.equals(previous), 'motion sample is frozen');
       previous = sample.bytes;
       if (write) fs.writeFileSync(file, sample.bytes);
@@ -124,6 +125,12 @@ async function run() {
     save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
     drawCircle: count, drawLine: count, drawPath: count, drawColor: count,
   };
+  function countScope(st, t) {
+    draws = 0;
+    scope.drawScopeSlow(counter, specimen.scope, st, t);
+    scope.drawScopeFast(counter, specimen.scope, st, t, 1);
+    return draws;
+  }
   for (const p of [0.85, 0.97]) {
     const st = Object.freeze(dough.computeDoughState(p, dough.DEFAULT_INPUTS, []));
     const original = scene.buildLayout(st, W, H);
@@ -134,14 +141,24 @@ async function run() {
       scene.drawSlowOrganisms(counter, st, original, W, H, t, 1);
       scene.drawFastOrganisms(counter, st, original, W, H, t, 1);
       before.push(draws);
-      draws = 0;
-      scope.drawScopeSlow(counter, specimen.scope, st, t);
-      scope.drawScopeFast(counter, specimen.scope, st, t, 1);
-      after.push(draws);
-      if (p === 0.85) assert(draws <= Math.min(414, before[frame]), 'over budget at ' + t);
+      after.push(countScope(st, t));
+      if (p === 0.85) assert(after[frame] <= Math.min(budget85, before[frame]), 'over budget at ' + t);
     }
     console.log(p, 'original', Math.min(...before), Math.max(...before),
       'scope', Math.min(...after), Math.max(...after));
+  }
+  // Warm and whole-grain recipes can expose more pockets at the same
+  // progress. Also exercise a cooler bake with more intact sheets.
+  for (const recipe of [
+    { tempF: 90, hydration: 0.87 },
+    { wholeGrain: 1, hydration: 0.90, flourStrength: 1 },
+    { tempF: 65, hydration: 0.87 },
+  ]) {
+    const st = Object.freeze(dough.computeDoughState(0.85, { ...dough.DEFAULT_INPUTS, ...recipe }, []));
+    let peak = 0;
+    for (let frame = 0; frame < 1800; frame++) peak = Math.max(peak, countScope(st, frame / 30));
+    console.log('85% peak', peak, recipe);
+    assert(peak <= budget85, 'over budget for ' + JSON.stringify(recipe));
   }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

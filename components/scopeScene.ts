@@ -763,7 +763,6 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
 }
 
 export function drawScopeSlow(c: SkCanvas, s: Scope, st: DoughState, t: number) {
-  tendScopeBake(s);
   stage(c, s, t);
   drawFoam(c, s, t);
   drawCrowd(c, s, t);
@@ -774,6 +773,8 @@ export function drawScopeSlow(c: SkCanvas, s: Scope, st: DoughState, t: number) 
 }
 
 export function drawScopeFast(c: SkCanvas, s: Scope, st: DoughState, t: number, dim: number) {
+  // The fast pass runs once per frame: advance the mask cache here (flag `bake`).
+  tendScopeBake(s);
   stage(c, s, t);
   drawRods(c, s, st, t, true);
   c.restore();

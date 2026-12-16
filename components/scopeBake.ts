@@ -14,9 +14,9 @@
 // breathes, which softens edges by up to half a device pixel. Hence a flag,
 // off by default. Measurements: docs/animation-ideas/scope/perf-pass-fable.md
 //
-// Baking runs on the JS thread, one mask per slow tick, after a layout has
-// been on screen for a few ticks, so scrubbing never bakes and a live bake
-// never stalls a frame for long. Masks are CPU (raster) images: a GPU
+// Baking runs on the JS thread, a few milliseconds per frame, after a
+// layout has been on screen for a third of a second, so scrubbing never
+// bakes and a live bake never stalls a frame for long. Masks are CPU (raster) images: a GPU
 // surface made on the JS thread cannot be sampled by the view's context
 // (docs/ANIMATION-SESSION-GUIDE.md, Build #26 §4).
 import {
@@ -25,10 +25,12 @@ import {
 } from '@shopify/react-native-skia';
 
 const { min, max, floor, ceil } = Math;
+const clock = (globalThis as { performance?: { now?: () => number } }).performance;
+const now = () => (clock?.now ? clock.now() : Date.now());
 
 // `shader` is the layer's own gradient multiplied by the mask's coverage.
 // The gradient keeps the canvas coordinates it has on the vector path.
-export type Mask = { image: SkImage; shader: SkShader; dst: SkRect };
+export type Mask = { image: SkImage; shader: SkShader; dst: SkRect; bytes: number };
 export type FoamMasks = { fibres: (Mask | null)[]; wall: (Mask | null)[]; glow: (Mask | null)[]; rim: (Mask | null)[] };
 
 // Shares of the 6 pt and 2.7 pt fringe strokes in one mask. Draw it with
@@ -60,9 +62,12 @@ let failed = false;
 let watching: object | null = null;
 let streak = 0;
 let pen: SkPaint | undefined;
-// Slow ticks a layout must stay on screen before baking starts (art-free
-// tuning: ~0.4 s, long enough to skip every step of a scrub).
-const HOLD = 8;
+// Frames a layout must stay on screen before baking starts: a third of a
+// second at 60 fps, long enough to skip every step of a scrub.
+const HOLD = 20;
+// Keep rasterising masks within a frame until this many milliseconds have
+// gone. Always at least one mask, so a slow device still finishes.
+const BUDGET = 4;
 // Reach of drift, breath and patch stretch beyond the viewport, in points.
 const MARGIN = 48;
 
@@ -85,6 +90,12 @@ export function scopeBakeStatus(s?: Field): 'off' | 'failed' | 'waiting' | 'baki
   if (failed) return 'failed';
   if (liveFoam && liveCrowd && !task && (!s || (liveFoam.owner === s.foam && liveCrowd.owner === s.crowd))) return 'on';
   return task ? 'baking' : 'waiting';
+}
+
+/** Masks held and their size in bytes (one byte per mask pixel). */
+export function scopeBakeSize() {
+  const all = [...(liveFoam?.all ?? []), ...(liveCrowd?.all ?? [])];
+  return { masks: all.length, bytes: all.reduce((sum, m) => sum + m.bytes, 0) };
 }
 
 function drop(masks: (Mask | null)[]) {
@@ -189,7 +200,7 @@ function step(t: Task) {
   const coverage = image.makeShaderOptions(TileMode.Clamp, TileMode.Clamp, FilterMode.Linear, MipmapMode.None, local);
   const shader = Skia.Shader.MakeBlend(BlendMode.DstIn, tint, coverage);
   coverage.dispose();
-  t.out.push({ image, shader, dst: Skia.XYWHRect(x / k, y / k, w / k, h / k) });
+  t.out.push({ image, shader, dst: Skia.XYWHRect(x / k, y / k, w / k, h / k), bytes: w * h });
 }
 
 function finish(t: Task) {
@@ -205,7 +216,7 @@ function finish(t: Task) {
   endTask();
 }
 
-/** Call once per slow tick, before drawing. Advances at most one mask. */
+/** Call once per frame, before drawing. Spends at most BUDGET ms or one mask. */
 export function tendScopeBake(s: Field) {
   if (!pixelScale || failed) return;
   try {
@@ -235,7 +246,11 @@ export function tendScopeBake(s: Field) {
       } else return;
       if (!task) throw new Error('scope bake: no surface');
     }
-    if (task.out.length < task.jobs.length) step(task);
+    const began = now();
+    while (task.out.length < task.jobs.length) {
+      step(task);
+      if (now() - began >= BUDGET) break;
+    }
     if (task.out.length === task.jobs.length) finish(task);
   } catch (e) {
     // Fall back to vector drawing for the rest of the session.

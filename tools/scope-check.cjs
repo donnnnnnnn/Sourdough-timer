@@ -1,4 +1,4 @@
-// node tools/scope-check.cjs [--write] [--sweep]
+// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --inputs
 // Record the app's actual slow and fast pictures in CanvasKit, then replay on
 // black at 1x. Counts are primitive draws for both passes, excluding cards.
 // No emulator, Metro, app launch, or alternate copy of the drawing code.
@@ -25,6 +25,10 @@ function load(file, deps = {}, extra = '') {
   const exports = {};
   Function('require', 'exports', outputText)(name => deps[name] ?? {}, exports);
   return exports;
+}
+
+function layout(scope, field, st) {
+  return scope.layoutScope(field, st, scope.scopeDough(scope.scopePlan(st.fermentation), scope.DEFAULT_BAKE).mood);
 }
 
 const maskWidth = W * 4, maskHeight = H * 4;
@@ -96,7 +100,7 @@ function checkExtremes(C, scope, specimen, progress, bodies) {
 
 // Check the actual draw transforms, including jitter, buds and swimming.
 // Undo the common stage transform to sample in the gas path's coordinates.
-function checkPlacement(C, scope, field, dough, seeded = false) {
+function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEFAULT_BAKE) {
   let worst = Infinity;
   const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
   const coverage = C.MakeSurface(maskWidth, maskHeight), mask = coverage.getCanvas();
@@ -155,14 +159,15 @@ function checkPlacement(C, scope, field, dough, seeded = false) {
   }
   for (const progress of seeded ? [0.56, 1] : [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1]) {
     mask.clear(C.TRANSPARENT);
-    const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
-    const specimen = scope.layoutScope(field, st);
+    const { st, mood } = scope.scopeDough(scope.scopePlan(progress), bake);
+    const specimen = scope.layoutScope(field, st, mood);
     groups = specimen.foam.groups;
     transforms.clear();
     let initial;
     for (let frame = 0; frame < (seeded ? 24 : 480); frame++) {
-      scope.drawScopeSlow(probe, specimen, st, frame / 5);
-      scope.drawScopeFast(probe, specimen, st, frame / 5, 1);
+      const time = seeded ? frame * 3.97 : frame / 5;
+      scope.drawScopeSlow(probe, specimen, st, time);
+      scope.drawScopeFast(probe, specimen, st, time, 1);
       if (!frame) initial = [...transforms.values()];
       if (frame === 10) {
         const moved = [...transforms.values()];
@@ -183,6 +188,9 @@ function checkPlacement(C, scope, field, dough, seeded = false) {
     }
     paint.setStyle(C.PaintStyle.Fill);
     worst = Math.min(worst, checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask)));
+    for (const g of groups) {
+      g.cells.delete(); g.fibres.delete(); g.light.delete();
+    }
   }
   paint.delete();
   coverage.dispose();
@@ -222,20 +230,34 @@ async function run() {
     recorder.delete();
     return pic;
   };
+  // The app owns its native builders through JSI. CanvasKit needs explicit
+  // release for the ~850k one-use builders in a bidirectional seed sweep.
   const builder = { Make: () => new C.PathBuilder() };
+  const oneShot = { Make() {
+    const path = builder.Make();
+    const detach = path.detach.bind(path);
+    path.detach = () => {
+      const result = detach();
+      path.delete();
+      return result;
+    };
+    return path;
+  } };
   const deps = {
     'react-native': { Platform: { OS: 'android' } },
     '@shopify/react-native-skia': {
       ...C, createPicture, vec: (x, y) => [x, y],
       Skia: {
         Paint: () => new C.Paint(), MaskFilter: C.MaskFilter, Shader: C.Shader,
-        Path: builder, PathBuilder: builder,
+        Path: builder, PathBuilder: oneShot,
       },
     },
   };
   const flags = load('components/perfFlags.ts', deps);
   const dough = load('model/doughState.ts', deps);
   deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
+  deps['../model/doughState'] = dough;
+  deps['../lib/bulkCoach'] = load('lib/bulkCoach.ts', deps);
   const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch };');
   Object.assign(deps, { './perfFlags': flags, '../model/doughState': dough, './scopeScene': scope });
   const scene = load('components/SkiaFermentationScene.tsx', deps,
@@ -252,22 +274,16 @@ async function run() {
   assert.deepEqual(realField.settings, realistic);
   assert.deepEqual(field.settings, beautiful);
 
-  function render(progress, time, selected, crop = false) {
+  function render(progress, time, selected, bake = scope.DEFAULT_BAKE) {
     flags.setPerfFlags({ scope: !!selected, real: selected === realField });
-    const st = Object.freeze(dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []));
-    const layout = selected ? { scope: scope.layoutScope(selected, st) } : scene.buildLayout(st, W, H);
+    const { st, mood } = scope.scopeDough(scope.scopePlan(progress), bake);
+    const layout = { scope: scope.layoutScope(selected, Object.freeze(st), mood) };
     const cache = scene.makeSlowPicCache();
     draws = 0;
     const pic = scene.recordScenePicture({ st, layout, W, H, progress, dim: 1 }, time, cache);
-    // Replay a wall at twice the still's magnification from the same
-    // vector picture, including the original vignette and stage drift.
-    const surface = crop ? C.MakeSurface(800, 760) : C.MakeSurface(W, H);
+    const surface = C.MakeSurface(W, H);
     const c = surface.getCanvas();
     c.clear(C.BLACK);
-    if (crop) {
-      c.scale(4, 4);
-      c.translate(-18, -503);
-    }
     c.drawPicture(pic);
     surface.flush();
     const image = surface.makeImageSnapshot();
@@ -295,19 +311,85 @@ async function run() {
     assert.equal(scene.sceneProgress('bulk', f, true, 0.85), 0.85);
   }
 
+  // Plan time is already temperature corrected. Exercise both sides
+  // of the rise correction, a future observation and a real fold event.
+  const bakeAt = (f, change = {}) => scope.scopeDough(f, { ...scope.DEFAULT_BAKE, ...change });
+  const cool = bakeAt(1, { tempF: 68 }), warm = bakeAt(1, { tempF: 88 });
+  assert.deepEqual(cool.st, warm.st);
+  assert.equal(cool.mood.bacteria, 0.6);
+  assert.equal(warm.mood.bacteria, 1.6);
+  assert(cool.mood.slack < warm.mood.slack);
+  const near = (a, b) => assert(Math.abs(a - b) < 1e-8, a + ' != ' + b);
+  near(bakeAt(0).mood.phi, 0.10);
+  near(bakeAt(1).mood.inflation, 1);
+  const observed = { riseMarks: [{ at: 0.5, pct: 100 }, { at: 0.8, pct: 0 }] };
+  assert.deepEqual(bakeAt(0.4, observed), bakeAt(0.4));
+  near(bakeAt(0.5, observed).mood.phi, 0.55);
+  near(bakeAt(0.5, observed).st.fermentation, scope.scopeProgress(0.65));
+  near(bakeAt(0.8, observed).st.fermentation, scope.scopeProgress(0.65));
+  const expected = deps['../lib/bulkCoach'].estimatedRise;
+  near(bakeAt(0.6, observed).mood.phi, 1 - 0.9 / (2 + (expected(0.6, 1) - expected(0.5, 1)) / 100));
+  const folded = { foldsAt: [0.1, 0.2, 0.3, 0.4, 0.7] };
+  near(bakeAt(0.5, folded).mood.tunnelShrink, 0.7 ** 4);
+  near(bakeAt(0.8, folded).mood.tunnelShrink, 0.7 ** 4);
+  assert(bakeAt(0.405, folded).mood.settle > 0.9);
+  near(bakeAt(0.43, folded).mood.settle, 0);
+  assert.deepEqual(bakeAt(0.5, folded).st, dough.computeDoughState(scope.scopeProgress(0.5),
+    dough.DEFAULT_INPUTS, folded.foldsAt.slice(0, 4).map(f => ({ atProgress: scope.scopeProgress(f) }))));
+  const noop = () => {};
+  const count = () => { draws++; };
+  const counter = {
+    save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
+    drawCircle: count, drawLine: count, drawPath: count, drawColor: count,
+  };
+  function countScope(specimen, st, t) {
+    draws = 0;
+    scope.drawScopeSlow(counter, specimen, st, t);
+    scope.drawScopeFast(counter, specimen, st, t, 1);
+    return draws;
+  }
+  // Time-zero counts from 545fbb1 at the same plan percentages.
+  const points = [[50, 238], [100, 249], [115, 253], [130, 257], [145, 261], [160, 272]];
   if (process.argv.includes('--seeds')) {
     let first = 0, worst = Infinity;
-    for (let seed = 1; seed <= 50; seed++) {
+    const start = Number(process.env.SCOPE_FIRST ?? 1);
+    const end = Number(process.env.SCOPE_LAST ?? 50);
+    assert(Number.isInteger(start) && Number.isInteger(end) && end >= start);
+    for (let seed = start; seed <= end; seed++) {
       for (const settings of [beautiful, realistic]) {
         const candidate = scope.buildScope(W, H, settings, seed);
         console.log('seed', seed, 'real', settings.walls, 'retries', candidate.attempt);
         if (settings === beautiful && !candidate.attempt) first++;
         assert(candidate.attempt < 8);
         worst = Math.min(worst, checkPlacement(C, scope, candidate, dough, true));
+        for (const [percent, baseline] of points) {
+          const { st, mood } = scope.scopeDough(percent / 100, scope.DEFAULT_BAKE);
+          const specimen = scope.layoutScope(candidate, st, mood);
+          assert(countScope(specimen, st, 0) <= baseline * (settings.walls ? 1.2 : 1.1));
+          const rods = candidate.crowd.reduce((n, layer, i) => n + (specimen.population[i] > 0 ? layer.count : 0), 0);
+          assert(rods >= 43 * (settings.bacteria ? 15 : 5));
+          for (const g of specimen.foam.groups) {
+            g.cells.delete(); g.fibres.delete(); g.light.delete();
+          }
+        }
         checkScrub(candidate);
+        candidate.lattice.film.delete();
+        for (const item of candidate.crowd) item.path.delete();
+        for (const cell of candidate.yeast) cell.fine.delete();
+        for (const path of [candidate.dust, candidate.chip, candidate.highlights]) path.delete();
       }
     }
-    console.log('50 seeds, first pass', first, 'worst clearance', worst);
+    console.log(end - start + 1, 'seeds, first pass', first, 'worst clearance', worst);
+    return;
+  }
+  if (process.argv.includes('--inputs')) {
+    for (const selected of [field, realField]) {
+      for (const tempF of [68, 81, 88]) {
+        const recipe = { ...scope.DEFAULT_BAKE, tempF, ...folded };
+        console.log('folded at', tempF, 'real', selected.settings.walls);
+        checkPlacement(C, scope, selected, dough, true, recipe);
+      }
+    }
     return;
   }
   if (write) fs.mkdirSync(dir, { recursive: true });
@@ -315,15 +397,13 @@ async function run() {
     if (write) fs.writeFileSync(file, bytes);
     else assert(bytes.equals(fs.readFileSync(file)), 'stale still ' + file);
   }
-  // Time-zero counts from 60760cc at identical quantised model steps.
-  const points = [[50, 236], [100, 248], [115, 253], [130, 257], [145, 261], [160, 272]];
   for (const selected of [field, realField]) {
     const real = selected === realField;
     const name = real ? 'realistic' : 'beautiful';
     for (const [percent, baseline] of points) {
-      const p = live(percent / 100);
+      const p = scope.scopeProgress(percent / 100);
       const sample = render(p, 0, selected);
-      const specimen = scope.layoutScope(selected, state(p));
+      const specimen = layout(scope, selected, state(p));
       const rods = specimen.crowd.reduce((n, layer, i) => {
         assert.equal(layer.path.toCmds().length, layer.count * 6);
         return n + (specimen.population[i] > 0 ? layer.count : 0);
@@ -339,7 +419,22 @@ async function run() {
     assert(!still.bytes.equals(render(0.85, 0.5, selected).bytes), 'frozen scope');
     assert(still.draws <= 254 * 1.1 && render(0.97, 0, selected).draws <= 270 * 1.1);
   }
+  for (const [name, fraction, change] of [
+    ['050-four-folds', 0.5, { foldsAt: [0.1, 0.2, 0.3, 0.4] }],
+    ['100-68F', 1, { tempF: 68 }], ['100-88F', 1, { tempF: 88 }],
+    ...[1, 2, 3].map(seed => ['100-seed-' + seed, 1, { seed }]),
+  ]) {
+    const bake = { ...scope.DEFAULT_BAKE, ...change };
+    const selected = bake.seed ? scope.buildScope(W, H, beautiful, bake.seed) : field;
+    const sample = render(live(fraction), 0, selected, bake);
+    checkStill(dir + '/plan-' + name + '.png', sample.bytes);
+  }
   if (!process.argv.includes('--sweep')) return;
+  const reopen = seed => render(0.56, 0, scope.buildScope(W, H, beautiful, seed)).bytes;
+  const start = 1797325200000;
+  assert(reopen(start).equals(reopen(start)), 'different field on reopen');
+  assert(!reopen(start).equals(reopen(start + 1)), 'same field for adjacent starts');
+  assert(field.walk.length / 6.5 > 60, 'short jitter period');
   for (const key of Object.keys(beautiful)) {
     scope.setScopeRealism({ [key]: true });
     assert.deepEqual(scope.getScopeRealism(), { ...beautiful, [key]: true });
@@ -349,7 +444,7 @@ async function run() {
   }
   for (const selected of [field, realField]) {
     console.log(selected === field ? 'beautiful' : 'realistic');
-    if (!process.argv.includes("--quick")) checkPlacement(C, scope, selected, dough);
+    if (!process.argv.includes('--quick')) checkPlacement(C, scope, selected, dough);
     checkCrumb(selected);
     checkScrub(selected);
   }
@@ -361,7 +456,7 @@ async function run() {
     const patches = [8, 11, 16, 18, 19];
     let peak, previous;
     for (const percent of [25, 50, 70, 85, 100, 115, 130, 145, 160]) {
-      const foam = scope.layoutScope(field, state(live(percent / 100))).foam;
+      const foam = layout(scope, field, state(scope.scopeProgress(percent / 100))).foam;
       // Measure 12 chords through each site in the actual smoothed gas
       // paths. Compare long axes to the mean width of nearby cells.
       function widths(i) {
@@ -390,7 +485,13 @@ async function run() {
       if (percent === 100) {
         peak = { widths: patches.map(i => mean(widths(i))), fibreAlpha: foam.fibreAlpha };
       }
-      if (percent === 115) assert(Math.abs(foam.gloss - 0.90) < 0.02);
+      if (percent === 115) {
+        assert(Math.abs(foam.gloss - 0.90) < 0.02);
+        patches.forEach((i, j) => {
+          const ratio = mean(widths(i)) / peak.widths[j];
+          assert(ratio >= 0.85 && ratio <= 0.95, 'first dense patch at site ' + i);
+        });
+      }
       if (percent === 130) {
         assert(Math.abs(foam.gloss - 0.8) < 0.03);
         assert(Math.abs(foam.fibreAlpha / peak.fibreAlpha - 0.75) < 0.03);
@@ -418,7 +519,7 @@ async function run() {
     for (let i = 0; i <= 400; i++) {
       const step = Math.min(i, 400 - i);
       const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
-      const { groups, amplitude, gloss, filmAlpha } = scope.layoutScope(field, st).foam;
+      const { groups, amplitude, gloss, filmAlpha } = layout(scope, field, st).foam;
       assert(filmAlpha >= 0.7 && filmAlpha <= 1);
       if (step === 112) assert(amplitude > 0.05 && gloss === 1);
       if (step === 200) assert(amplitude < 0.04 && gloss < 0.8);
@@ -450,25 +551,13 @@ async function run() {
     console.log('Reversible foam at 201 progress steps, four merges');
   }
 
-  const noop = () => {};
-  const count = () => { draws++; };
-  const counter = {
-    save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
-    drawCircle: count, drawLine: count, drawPath: count, drawColor: count,
-  };
-  function countScope(specimen, st, t) {
-    draws = 0;
-    scope.drawScopeSlow(counter, specimen, st, t);
-    scope.drawScopeFast(counter, specimen, st, t, 1);
-    return draws;
-  }
   for (const p of [0.85, 0.97]) {
     const st = Object.freeze(dough.computeDoughState(p, dough.DEFAULT_INPUTS, []));
     const original = scene.buildLayout(st, W, H);
     const before = [], after = [];
     let over = 0, maxExtra = 0;
-    const specimen = scope.layoutScope(field, st);
-    const realisticSpecimen = scope.layoutScope(realField, st);
+    const specimen = layout(scope, field, st);
+    const realisticSpecimen = layout(scope, realField, st);
     for (let frame = 0; frame < 1800; frame++) {
       const t = frame / 30;
       draws = 0;
@@ -494,7 +583,7 @@ async function run() {
     { tempF: 65, hydration: 0.87 },
   ]) {
     const st = Object.freeze(dough.computeDoughState(0.85, { ...dough.DEFAULT_INPUTS, ...recipe }, []));
-    const specimen = scope.layoutScope(field, st);
+    const specimen = layout(scope, field, st);
     let peak = 0;
     for (let frame = 0; frame < 1800; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 30));
     console.log('85% peak', peak, recipe);

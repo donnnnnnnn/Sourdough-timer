@@ -5,7 +5,8 @@ import {
   BlendMode, PaintStyle, Skia, StrokeCap, TileMode, vec,
   type SkCanvas, type SkShader,
 } from '@shopify/react-native-skia';
-import type { DoughState } from '../model/doughState';
+import { estimatedRise } from '../lib/bulkCoach';
+import { computeDoughState, DEFAULT_INPUTS, type DoughState } from '../model/doughState';
 import { partition, inflate, colonies } from './scopeFoam';
 
 const { sin, cos, sqrt, abs, min, max, floor } = Math;
@@ -31,6 +32,76 @@ export function scopeProgress(fraction: number): number {
   if (f <= 1) return 0.56 * f;
   if (f <= 1.2) return 0.56 + (f - 1) * 0.45;
   return 0.65 + (f - 1.2) * 0.875;
+}
+
+// Inverse for the HUD, whose simulation buttons specify model progress.
+export function scopePlan(progress: number) {
+  if (progress <= 0.56) return progress / 0.56;
+  if (progress <= 0.65) return 1 + (progress - 0.56) / 0.45;
+  return 1.2 + (progress - 0.65) / 0.875;
+}
+
+export type ScopeBake = {
+  seed: number;
+  tempF: number;
+  foldsAt: number[];
+  riseMarks: { at: number; pct: number }[];
+};
+export const DEFAULT_BAKE: ScopeBake = { seed: 0, tempF: 76, foldsAt: [], riseMarks: [] }; // (art choice)
+export type ScopeMood = {
+  phi: number; inflation: number; bacteria: number; vigour: number;
+  slack: number; settle: number; alignment: number; tunnelShrink: number;
+};
+
+function gasFraction(rise: number) {
+  const initial = 0.10; // (TODO verify against references)
+  return 1 - (1 - initial) / (1 + max(0, rise));
+}
+
+// The plan already includes the temperature correction. Keep the model
+// at its reference temperature and vary the visual balance independently.
+export function scopeDough(fraction: number, bake: ScopeBake): { st: DoughState; mood: ScopeMood } {
+  let mark: ScopeBake['riseMarks'][number] | undefined;
+  for (const m of bake.riseMarks) {
+    if (m.at <= fraction && (!mark || m.at >= mark.at)) mark = m;
+  }
+  const expected = (at: number) => estimatedRise(at, 1);
+  const gap = mark ? mark.pct - expected(mark.at) : 0;
+  // Use a secant around the observation to smooth whole-percent rounding.
+  // Half confidence, ±5% window, slope floor and ±15% limit (art choice).
+  const at = mark?.at ?? fraction;
+  const slope = max(1, (expected(at + 0.05) - expected(at - 0.05)) / 0.10);
+  const shift = max(-0.15, min(0.15, 0.5 * gap / slope));
+  const phi = gasFraction((expected(fraction) + gap) / 100);
+  const progress = scopeProgress(fraction + shift);
+  let early = 0, comb = 0, settle = 0;
+  const folds = [];
+  for (const time of bake.foldsAt) {
+    if (time > fraction) continue;
+    folds.push({ atProgress: scopeProgress(time) });
+    // Re-comb over six half-percent steps. Ease into a 5% dip during
+    // the first step and recover by 3% of plan (art choice).
+    const age = fraction - time;
+    const strength = fade(age / 0.03);
+    settle = max(settle, fade(age / 0.005) * (1 - strength));
+    comb += strength;
+    if (time < 0.60) early += strength; // (art choice)
+  }
+  const st = computeDoughState(progress, DEFAULT_INPUTS, folds);
+  const temp = Math.round((bake.tempF - 32) * 50 / 9) / 10; // match the baseline precision (art choice)
+  const reference = 24.4; // rounded 76 °F baseline (art choice)
+  function growth(optimum: number) {
+    // 7 °C width and limits (art choice)
+    const g = (t: number) => Math.exp(-(((t - optimum) / 7) ** 2));
+    return max(0.6, min(1.6, g(temp) / g(reference)));
+  }
+  const mood: ScopeMood = {
+    phi, inflation: phi / gasFraction(0.65), // reference rise (art choice)
+    bacteria: growth(32), vigour: growth(27), // Gänzle et al. 1998 (TODO verify against references)
+    slack: max(0.85, min(1.2, 1 + 0.02 * (temp - reference))), // (art choice)
+    settle, alignment: clamp(comb / 4), tunnelShrink: 0.7 ** early, // (art choice)
+  };
+  return { st, mood };
 }
 
 function fade(v: number) {
@@ -300,13 +371,17 @@ function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: numb
   };
 }
 
-export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState) {
+export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState, mood: ScopeMood) {
+  const vigour = field.vigour * mood.vigour;
+  // Blend the late and warm cohorts as whole paths (art choice).
   const population = new Float32Array([
     0.48 + 0.52 * max(st.microbeActivity, st.acidity),
     0.32 + 0.68 * fade(st.microbeActivity * 0.62 + st.acidity),
-    fade((st.acidity - 0.08) / 0.8),
+    fade((st.acidity - 0.08) / 0.8) * clamp((mood.bacteria - 0.6) / 0.4),
+    clamp((mood.bacteria - 1) / 0.6) * max(st.acidity, st.microbeActivity),
   ]);
-  return { ...field, population, foam: inflate(field.lattice, st, field.settings) };
+  return { ...field, vigour, population, warmth: mood.bacteria,
+    foam: inflate(field.lattice, st, field.settings, mood) };
 }
 export type Scope = ReturnType<typeof layoutScope>;
 
@@ -459,11 +534,12 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const o = s.optics, m = st.microbeActivity, f = st.fermentation;
   const spent = (1 - fade((st.sugarAvail - 0.15) * 4)) * (1 - m);
   for (let i = 0; i < s.yeast.length; i++) {
-    const a = fade(3.45 + 4 * m + 4 * f - i) * (0.82 + 0.18 * m);
+    // Brightness and plumpness share the starter and dial response (art choice).
+    const a = fade(3.45 + 4 * m + 4 * f - i) * min(1, (0.82 + 0.18 * m) * s.vigour);
     if (a < 0.01) continue;
     const cell = s.yeast[i], b = cell.pose;
     const soft = place(c, s, b, t, 40 + i, 0.52), detail = a * (1 - soft);
-    const radius = b[2] * (0.86 + 0.14 * m * s.vigour - 0.14 * spent + 0.012 * noise(s.walk, 27 * i + t * 0.64));
+    const radius = b[2] * (0.86 + 0.14 * m * min(1.12, s.vigour) - 0.14 * spent + 0.012 * noise(s.walk, 27 * i + t * 0.64));
     c.scale(radius / 100, radius / 100 * b[3]);
     wall(c, o, a, soft);
     if (detail > 0.055) {
@@ -506,7 +582,7 @@ function drawCrowd(c: SkCanvas, s: Scope, t: number) {
   pen.setStyle(PaintStyle.Stroke);
   pen.setStrokeCap(StrokeCap.Round);
   for (let i = 0; i < s.crowd.length; i++) {
-    const a = s.population[i] * (s.settings.bacteria ? 0.77 : 1);
+    const a = s.population[i] * s.warmth * (s.settings.bacteria ? 0.77 : 1);
     if (a <= 0) continue;
     const path = s.crowd[i].path;
     c.save();
@@ -532,7 +608,7 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
   const damping = s.settings.rodMotion ? 0.14 : 1;
   const late = lateActivity(st);
   const density = 1 + st.microbeActivity * 5 + st.acidity * 6 + late * (3 + 6 * slowdown(st));
-  const brightness = 0.75 * (0.42 + 0.58 * max(st.microbeActivity, st.acidity));
+  const brightness = min(1, 0.75 * s.warmth) * (0.42 + 0.58 * max(st.microbeActivity, st.acidity));
   for (let i = 0; i < s.rods.length; i++) {
     if ((i % 3 === 0) !== fast) continue;
     const a = brightness * fade(density - i);

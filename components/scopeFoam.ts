@@ -3,6 +3,7 @@
 // Artistic compression: real cells span tens to hundreds of µm (TODO verify against references).
 // Here most inflated cells span 60–140 pt with roughly 8–40 pt of matrix between them.
 import { Skia, type SkPathBuilder } from '@shopify/react-native-skia';
+import type { ScopeMood } from './scopeScene';
 import type { DoughState } from '../model/doughState';
 
 const { cos, sin, min, max, hypot, PI } = Math;
@@ -360,7 +361,7 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
     const [x, y, r, , deg] = yeast[i], a = deg * PI / 180;
     gold.push([x + 1.5 * r * cos(a), y + 1.5 * r * sin(a), 0.66 * r]);
   }
-  return (dense ? [620, 260, 235] : [134, 92, 116]).map((target, layer) => {
+  return (dense ? [620, 260, 235, 669] : [134, 92, 116, 205]).map((target, layer) => {
     const path = Skia.PathBuilder.Make();
     // Preserve review 4's visible floors even with a sparse starter.
     const goal = max(Math.round(target * bacteria), !dense && layer < 2 ? [127, 89][layer] : 0);
@@ -447,11 +448,14 @@ function opening(age: number, start: number) {
 // Gas crowds the matrix into thin walls, then damaged walls can rupture
 // (TODO verify against references). Only layout steps create paths.
 // All timing constants are art choices. No elapsed-time latch on a tear.
-export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }) {
+export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }, mood: ScopeMood) {
   const lattice = field.cells;
   const t = st.fermentation;
   const damage = st.glutenDamage * (1 - st.wallIntegrity);
-  const pressure = smooth(Math.sqrt(st.gasVolume) + 0.66 * damage);
+  // Saturate at the reserved wall envelope (art choice). Additional gas
+  // after peak cannot expand through the other specimens.
+  const pressure = min(1, mood.inflation);
+  const settle = 1 - 0.05 * mood.settle; // (art choice)
   const age = min(t, damage * 1.26);
   // Planned 70–85% opens the tight crumb. Let damage soften the light
   // and fibres before it can tear a seam (115% plan is only t ≈ 0.63).
@@ -467,9 +471,11 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     // (TODO verify against references). Stretch three existing sites
     // along their free diagonals, then let the short axes catch up.
     const { tunnel, axis, dense } = lattice[i];
-    const early = tunnel
-      ? (i === 12 ? 0.82 : 1) * (0.77 * smooth(t / 0.14) + 0.23 * smooth(t / 0.39))
-      : 0.087 * smooth(t / 0.15) + pressure * 0.105;
+    // Folds distribute gas (TODO verify against references). Keep a
+    // residual waist through peak in unfolded dough (art choice).
+    const tight = 0.073 * smooth(t / 0.15) + pressure * 0.081;
+    const long = (i === 12 ? 0.82 : 1) * (0.77 * smooth(t / 0.14) + 0.23 * smooth(t / 0.39));
+    const early = tunnel ? tight + (long - tight) * mood.tunnelShrink : tight;
     const peak = pressure * (0.965 + 0.035 * spread);
     // Two islands slump first, left of the central mother and below
     // her on the right. Spread the loss across the field by 160%.
@@ -480,9 +486,9 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       const theta = angle + k * turn;
       const slump = loss * 0.42 * sin(theta) ** 2;
       const irregular = (1 - ripe + spent) * (0.5 + 0.5 * sin(3 * theta + 7 * i));
-      const taper = tunnel ? (1 - ripe) * smooth(t / 0.16) * sin(theta - axis) ** 2
+      const taper = tunnel ? mood.tunnelShrink * (1 - ripe + 0.46 * ripe * (1 - tired)) * smooth(t / 0.16) * sin(theta - axis) ** 2
         * (0.58 + 0.19 * cos(theta - axis)) : 0;
-      const r = (base + (radii[k] - base) * scale * room[k]) * (1 - slump - 0.13 * irregular - taper);
+      const r = settle * (base + (radii[k] - base) * scale * room[k]) * (1 - slump - 0.13 * irregular - taper);
       p[2 * k] = x + r * cos(angle + k * turn);
       p[2 * k + 1] = y + r * sin(angle + k * turn);
     }
@@ -500,7 +506,11 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
   const groups = field.groups.map(group => {
     const cells = Skia.PathBuilder.Make();
     const fibres = Skia.PathBuilder.Make(), light = Skia.PathBuilder.Make();
-    weave(fibres, group.walls, pressure * ripe, fatigue, settings.walls);
+    // Temperature slack and fold alignment modulate the existing
+    // S bends and bundle spread (art choice).
+    const comb = mood.alignment + 0.35 * mood.settle;
+    const loose = max(0, fatigue + 0.31 + (mood.slack - 1) - 0.31 * comb);
+    weave(fibres, group.walls, pressure * ripe + 0.28 * comb, loose, settings.walls);
     for (const i of group.indices) {
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
       const tear = (age - start) / 0.06;
@@ -578,11 +588,11 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
   });
   // Visual timing only. The same pressure that inflates the contours
   // drives the wave, easing back as the last walls give way.
-  const amplitude = (0.007 + 0.047 * pressure * (0.68 + 0.32 * ripe) *
-    (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.32 * fatigue);
+  const amplitude = min(0.054, mood.slack * (0.007 + 0.047 * pressure * (0.68 + 0.32 * ripe) *
+    (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.32 * fatigue));
   const rate = 1.24 - 0.29 * fatigue;
   const gloss = (0.77 + 0.23 * ripe) * (1 - 0.27 * fatigue);
   const filmAlpha = min(1, 1 - (settings.walls ? 0.04 : 0.24) * ripe + 0.14 * fatigue);
-  const fibreAlpha = (0.50 + st.glutenStrength * 0.12) * (1 - 0.24 * fatigue);
+  const fibreAlpha = (0.50 + st.glutenStrength * 0.12) * (1 - 0.24 * fatigue) * (1 + 0.32 * mood.alignment + 0.14 * mood.settle);
   return { film: field.film, groups, pressure, amplitude, rate, gloss, filmAlpha, fibreAlpha };
 }

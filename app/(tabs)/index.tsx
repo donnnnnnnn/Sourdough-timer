@@ -737,6 +737,15 @@ export default function HomeScreen() {
   // capped at 1 so the color stops at full honey instead of extrapolating.
   const bulkFraction = isActive ? Math.min(1, elapsedMs / (targetDurationMinutes * 60000)) : 0;
   const timerColor = lerpColor('#F2E8DC', '#E8A33D', bulkFraction);
+  const scopeBake = useMemo(() => {
+    if (bulkStartTimestamp === null || targetDurationMinutes <= 0) return undefined;
+    return {
+      seed: bulkStartTimestamp,
+      tempF: doughTempF,
+      foldsAt: foldTimestamps.map(ts => (ts - bulkStartTimestamp) / (60000 * targetDurationMinutes)),
+      riseMarks: riseMarks.map(m => ({ at: m.atMinutes / targetDurationMinutes, pct: m.pct })),
+    };
+  }, [bulkStartTimestamp, doughTempF, foldTimestamps, riseMarks, targetDurationMinutes]);
   // Uncapped fraction for the scene/journey, so overproofing keeps visibly
   // progressing (and is correctly labeled) past the planned target.
   const sceneFraction = isActive ? elapsedMs / (targetDurationMinutes * 60000) : 0;
@@ -757,7 +766,7 @@ export default function HomeScreen() {
     <View ref={rootRef} style={{ flex: 1, backgroundColor: '#000' }}>
       {/* Fullscreen living "microscope" backdrop, behind everything. */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <SafeSkiaFermentationScene mode={sceneMode} fraction={sceneFraction} />
+        <SafeSkiaFermentationScene mode={sceneMode} fraction={sceneFraction} bake={scopeBake} />
       </View>
 
       <GlassStageProvider contentNode={contentNode} measureTick={measureTick}>

@@ -100,7 +100,10 @@ import {
   subscribePerfFlags,
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
-import { buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, type Scope } from './scopeScene';
+import {
+  buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, scopePlan,
+  scopeDough, DEFAULT_BAKE, type ScopeBake, type Scope,
+} from './scopeScene';
 
 /** Clock position the scene freezes at when Reduce Motion is on (seconds). */
 const STILL_FRAME_SEC = 7.5;
@@ -1678,6 +1681,7 @@ interface Props {
   fraction?: number;
   inputs?: BakerInputs;
   folds?: FoldEvent[];
+  bake?: ScopeBake;
   /**
    * When true (default), the scene draws frosted-glass panels behind every UI
    * card registered via glassStage — used by the fullscreen timer background.
@@ -1699,6 +1703,7 @@ export function SkiaFermentationScene({
   fraction = 0,
   inputs = DEFAULT_INPUTS,
   folds,
+  bake = DEFAULT_BAKE,
   glassEnabled = true,
 }: Props) {
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
@@ -1722,17 +1727,25 @@ export function SkiaFermentationScene({
   // The HUD's "sim" chip overrides progress (and un-dims idle) so late-bulk
   // performance can be exercised in seconds instead of hours into a bake.
   const demo = flags.demoProgress;
-  const progress = sceneProgress(mode, fraction, flags.scope, demo);
+  // The HUD uses model steps. Quantize live scope in plan space instead,
+  // so input changes and half-percent boundaries are the only triggers.
+  const liveScope = flags.scope && mode === 'bulk' && demo === null;
+  const modelStep = liveScope ? 0 : sceneProgress(mode, fraction, flags.scope, demo);
+  const recipe = liveScope ? bake : DEFAULT_BAKE;
+  // Include a just-recorded observation even if rounding the clock down.
+  const planStep = liveScope ? Math.max(Math.round(fraction * 200) / 200,
+    recipe.foldsAt[recipe.foldsAt.length - 1] ?? 0,
+    recipe.riseMarks[recipe.riseMarks.length - 1]?.at ?? 0) : scopePlan(modelStep);
   const dim = demo !== null ? 1.0 : mode === 'idle' ? 0.28 : 1.0;
 
   // State is computed once on the JS thread — it does NOT depend on the clock.
   // A fresh default array would invalidate the scope layout on every
   // timer render between half-percent steps. Preserve the old scene's cache.
   const events = folds ?? (flags.scope ? NO_FOLDS : []);
-  const st = useMemo(
-    () => computeDoughState(progress, inputs, events),
-    [progress, inputs, events],
-  );
+  const { st, mood } = useMemo(() => flags.scope ? scopeDough(planStep, recipe)
+    : { st: computeDoughState(modelStep, inputs, events), mood: null },
+    [flags.scope, planStep, recipe, modelStep, inputs, events]);
+  const progress = mood ? st.fermentation : modelStep;
 
   const { w: W, h: H } = size;
 
@@ -1744,9 +1757,9 @@ export function SkiaFermentationScene({
   const real = flags.real;
   const field = useMemo(() => flags.scope ? buildScope(W, H, {
     sizeSpread: real, bacteria: real, rodMotion: real, walls: real,
-  }) : null, [flags.scope, real, W, H]);
-  const layout = useMemo(() => field ? { scope: layoutScope(field, st) } : buildLayout(st, W, H),
-    [field, st, W, H]);
+  }, recipe.seed) : null, [flags.scope, real, W, H, recipe.seed]);
+  const layout = useMemo(() => field && mood ? { scope: layoutScope(field, st, mood) } : buildLayout(st, W, H),
+    [field, st, mood, W, H]);
 
   // Both renderer paths share one animation clock design (JS thread,
   // requestAnimationFrame, 60fps gate with a FRAME_MS−1 epsilon — the old

@@ -1,4 +1,4 @@
-// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --wet-seeds | --inputs | --details [--write]
+// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --wet-seeds | --inputs | --details [--write] [--sheet]
 // Record the app's actual slow and fast pictures in CanvasKit, then replay on
 // black at 1x. Counts are primitive draws for both passes, excluding cards.
 // No emulator, Metro, app launch, or alternate copy of the drawing code.
@@ -201,6 +201,99 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
   return worst;
 }
 
+// Difference the actual fibre + opaque gas passes against gas alone.
+// Include the offscreen collar and every moving patch. No test-only clip
+// or replacement fill: translucent gas or a later fibre draw must fail.
+function strandProbe(C, scope) {
+  const width = 1200, height = 1800;
+  const surface = C.MakeSurface(width, height), canvas = surface.getCanvas();
+  const mask = C.MakeSurface(width, height), m = mask.getCanvas();
+  const pen = new C.Paint();
+  const format = { colorType: C.ColorType.RGBA_8888, alphaType: C.AlphaType.Premul, colorSpace: C.ColorSpace.SRGB };
+  let worst = -1, where, tested = 0;
+  function sample(s, time, label) {
+    const cells = new Map(), fibres = new Set(s.foam.groups.map(g => g.fibres));
+    function pass(include) {
+      canvas.clear(C.BLACK);
+      canvas.save();
+      canvas.translate((width - W) / 2, (height - H) / 2);
+      scope.stage(canvas, s, time);
+      cells.clear();
+      scope.drawFoam({
+        save: () => canvas.save(), restore: () => canvas.restore(),
+        translate: (x, y) => canvas.translate(x, y), scale: (x, y) => canvas.scale(x, y),
+        rotate: a => canvas.rotate(a, 0, 0),
+        drawPath(path, paint) {
+          if (fibres.has(path) && include) canvas.drawPath(path, paint);
+          if (!cells.has(path) && s.foam.groups.some(g => g.cells === path)) {
+            cells.set(path, canvas.getTotalMatrix());
+            canvas.drawPath(path, paint);
+          }
+        },
+      }, s, time);
+      canvas.restore();
+      canvas.restore();
+      return canvas.readPixels(0, 0, { ...format, width, height });
+    }
+    const gas = pass(false), lit = pass(true);
+    assert(!Buffer.from(gas.buffer, gas.byteOffset, gas.length).equals(lit), 'empty strand pass');
+    let index = 0;
+    for (const [path, matrix] of cells) {
+      // Split at close verbs, keeping a merged pair as one gas cell.
+      const cmds = path.toCmds();
+      let start = 0;
+      for (let i = 0; i < cmds.length;) {
+        const verb = cmds[i++];
+        if (verb === C.MOVE_VERB) { i += 2; continue; }
+        if (verb === C.QUAD_VERB) { i += 4; continue; }
+        assert.equal(verb, C.CLOSE_VERB);
+        const cell = C.Path.MakeFromCmds(cmds.slice(start, i));
+        start = i;
+        const builder = new C.PathBuilder();
+        builder.addPath(cell);
+        builder.transform(matrix);
+        const screen = builder.detach();
+        const [l, t, r, b] = screen.getBounds();
+        const x = Math.floor(l), y = Math.floor(t), w = Math.ceil(r) - x, h = Math.ceil(b) - y;
+        assert(x >= 0 && y >= 0 && x + w <= width && y + h <= height);
+        m.clear(C.BLACK);
+        pen.setStyle(C.PaintStyle.Fill);
+        pen.setColor(C.WHITE);
+        m.drawPath(screen, pen);
+        pen.setStyle(C.PaintStyle.Stroke);
+        pen.setStrokeWidth(3); // centred stroke removes 1.5 pt inside
+        pen.setColor(C.BLACK);
+        m.drawPath(screen, pen);
+        const pixels = m.readPixels(x, y, { ...format, width: w, height: h });
+        let area = 0, hits = 0;
+        for (let row = 0; row < h; row++) {
+          for (let col = 0; col < w; col++) {
+            if (!pixels[4 * (row * w + col)]) continue;
+            area++;
+            const j = 4 * ((y + row) * width + x + col);
+            if (lit[j] > gas[j] || lit[j + 1] > gas[j + 1] || lit[j + 2] > gas[j + 2]) hits++;
+          }
+        }
+        assert(area > 0);
+        if (hits / area > worst) {
+          worst = hits / area;
+          where = { label, time, index, hits, area };
+        }
+        index++;
+        tested++;
+        screen.delete(); builder.delete(); cell.delete();
+      }
+    }
+    assert(index >= 22 && index <= 28);
+  }
+  function finish() {
+    console.log('Strand overlap across', tested, 'cells, worst', worst * 100, '%', where);
+    assert(worst >= 0 && worst <= 0.001);
+    surface.dispose(); mask.dispose(); pen.delete();
+  }
+  return { sample, finish };
+}
+
 async function run() {
   const C = await init();
   let draws = 0;
@@ -259,7 +352,7 @@ async function run() {
   deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
   deps['../model/doughState'] = dough;
   deps['../lib/bulkCoach'] = load('lib/bulkCoach.ts', deps);
-  const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch };');
+  const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch, drawFoam, stage };');
   Object.assign(deps, { './perfFlags': flags, '../model/doughState': dough, './scopeScene': scope });
   const scene = load('components/SkiaFermentationScene.tsx', deps,
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms, sceneProgress };');
@@ -383,44 +476,61 @@ async function run() {
     console.log('Mean radius vs typical', stiff, wet);
     assert(Math.abs(stiff - 0.7) < 0.05 && Math.abs(wet - 1.4) < 0.05);
     const rows = [
-      ['Water', 'hydration', 0.6, 0.9, '%'],
-      ['Starter', 'inoculation', 0.05, 0.4, '%'],
-      ['Protein', 'proteinPct', 9, 14.5, '%'],
-      ['Whole grain', 'wholeGrain', 0, 1, '%'],
-      ['Salt', 'salt', 0.01, 0.03, '%'],
-      ['Kitchen', 'tempF', 64, 88, '°F'],
+      [50, 100, 130].map(plan => ['Protein 14.5%', plan, { proteinPct: 14.5 }]),
+      [50, 100, 130].map(plan => ['Salt 3%', plan, { salt: 0.03 }]),
+      [['Protein 9%', 100, { proteinPct: 9 }], ['Typical · review 8', 100, null], ['Typical · review 9', 100, {}]],
     ];
-    // Check each viewport without depending on the font used for the labels.
-    const file = folder + '/review-8.png';
+    const old = C.MakeImageFromEncoded(fs.readFileSync(folder + '/review-8.png'));
+    const file = folder + '/review-9.png';
     const saved = write ? null : C.MakeImageFromEncoded(fs.readFileSync(file));
-    const sheet = write ? C.MakeSurface(3 * W, rows.length * (H + 60)) : null;
+    const sheet = write ? C.MakeSurface(3 * W / 2, rows.length * (H + 60) / 2) : null;
     const c = sheet?.getCanvas();
     const face = write ? C.Typeface.MakeFreeTypeFaceFromData(fs.readFileSync(process.env.SCOPE_FONT ||
       '/System/Library/Fonts/Supplemental/Arial Bold.ttf')) : null;
-    const font = write ? new C.Font(face, 22) : null, pen = new C.Paint();
+    const font = write ? new C.Font(face, 12) : null, pen = new C.Paint();
     const format = { width: W, height: H, colorType: C.ColorType.RGBA_8888,
       alphaType: C.AlphaType.Premul, colorSpace: C.ColorSpace.SRGB };
     c?.clear(C.Color(17, 20, 27));
     pen.setAntiAlias(true);
-    rows.forEach(([name, key, low, high, unit], row) => {
-      const plan = key === 'inoculation' ? 30 : 100;
+    const panel = C.MakeSurface(W / 2, H / 2);
+    const half = { ...format, width: W / 2, height: H / 2 };
+    // The two high-tension panels are the only review 8 exceptions.
+    const previous = [
+      ['hydration', 0.6, 0.9], ['inoculation', 0.05, 0.4], ['proteinPct', 9],
+      ['wholeGrain', 0, 1], ['salt', 0.01], ['tempF', 64, 88],
+    ];
+    previous.forEach(([key, low, high], row) => {
       [low, typical[key] ?? 76, high].forEach((value, col) => {
-        const bake = { ...scope.DEFAULT_BAKE, ...typical, [key]: value };
-        const image = C.MakeImageFromEncoded(render(live(plan / 100), 0, appField, bake).bytes);
-        const x = col * W, y = row * (H + 60);
-        if (write) {
-          const number = value <= 1 ? Math.round(value * 100) : value;
-          pen.setColor(col === 1 ? C.Color(176, 193, 214) : C.Color(246, 205, 145));
-          c.drawText((col === 1 ? 'Typical' : name) + '  ' + number + unit + '   /   ' + plan + '% plan',
-            x + 18, y + 39, pen, font);
-          c.drawImage(image, x, y + 60);
-        } else {
-          assert.deepEqual(saved.readPixels(x, y + 60, format), image.readPixels(0, 0, format),
-            'stale contact sheet for ' + key + ' ' + value);
-        }
+        if (value === undefined) return;
+        const image = C.MakeImageFromEncoded(render(live(row === 1 ? 0.3 : 1), 0, appField,
+          { ...scope.DEFAULT_BAKE, [key]: value }).bytes);
+        assert.deepEqual(old.readPixels(col * W, row * (H + 60) + 60, format), image.readPixels(0, 0, format),
+          'unexpected change from review 8 for ' + key + ' ' + value);
         image.delete();
       });
     });
+    rows.forEach((row, r) => {
+      row.forEach(([name, plan, change], col) => {
+        const image = change ? C.MakeImageFromEncoded(render(live(plan / 100), 0, appField,
+          { ...scope.DEFAULT_BAKE, ...change }).bytes) : old;
+        const x = col * W / 2, y = r * (H + 60) / 2;
+        const src = change ? C.XYWHRect(0, 0, W, H) : C.XYWHRect(W, 60, W, H);
+        panel.getCanvas().drawImageRectOptions(image, src, C.XYWHRect(0, 0, W / 2, H / 2),
+          C.FilterMode.Linear, C.MipmapMode.None, pen);
+        const tile = panel.makeImageSnapshot();
+        if (write) {
+          pen.setColor(C.Color(246, 205, 145));
+          c.drawText(name + '   /   ' + plan + '%', x + 8, y + 20, pen, font);
+          c.drawImage(tile, x, y + 30);
+        } else {
+          assert.deepEqual(saved.readPixels(x, y + 30, half), tile.readPixels(0, 0, half), 'stale ' + name);
+        }
+        tile.delete();
+        if (change) image.delete();
+      });
+    });
+    panel.dispose();
+    old.delete();
     if (write) {
       const png = sheet.makeImageSnapshot();
       fs.writeFileSync(file, png.encodeToBytes());
@@ -428,6 +538,7 @@ async function run() {
     }
     saved?.delete();
     pen.delete();
+    if (process.argv.includes('--sheet')) return;
     for (const [percent, baseline] of points) {
       const sample = render(live(percent / 100), 0, appField);
       console.log('mixed', percent, sample.draws);
@@ -452,6 +563,37 @@ async function run() {
       { hydration: 0.6, proteinPct: 14.5, wholeGrain: 1, inoculation: 0.05, salt: 0.03 },
       { hydration: 0.95, proteinPct: 9, inoculation: 0.4, salt: 0.01 },
     ];
+    const probe = strandProbe(C, scope);
+    for (const change of [{}, ...extremes]) {
+      for (const percent of [50, 100, 130, 160]) {
+        const { st, mood } = bakeAt(percent / 100, change);
+        for (const [mode, selected] of Object.entries({ mixed: appField, beautiful: field, realistic: realField })) {
+          const specimen = scope.layoutScope(selected, st, mood);
+          probe.sample(specimen, percent / 10, { change, percent, mode });
+          specimen.foam.bran?.delete();
+          for (const g of specimen.foam.groups) {
+            g.cells.delete(); g.fibres.delete(); g.light.delete();
+          }
+        }
+      }
+    }
+    // Exercise both tension inputs together across seeded layouts and
+    // different wave phases, including tears. Keep the 50-seed placement
+    // and reverse-scrub suite independent of this raster test.
+    for (let seed = 1; seed <= 50; seed++) {
+      const candidate = scope.buildScope(W, H, [mixed, beautiful, realistic][seed % 3], seed);
+      const change = { proteinPct: 14.5, salt: 0.03, seed };
+      for (const percent of [50, 100, 130, 160]) {
+        const { st, mood } = bakeAt(percent / 100, change);
+        const specimen = scope.layoutScope(candidate, st, mood);
+        probe.sample(specimen, seed * 0.37, { change, percent });
+        for (const g of specimen.foam.groups) {
+          g.cells.delete(); g.fibres.delete(); g.light.delete();
+        }
+      }
+      releaseField(candidate);
+    }
+    probe.finish();
     let peak = 0, worst = Infinity;
     // Sweep the busiest combination every half-percent. Sample more
     // densely during the overlap of fading buds and late chains.

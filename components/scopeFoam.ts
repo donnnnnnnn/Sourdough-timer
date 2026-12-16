@@ -277,13 +277,11 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
   thick: boolean, mood: ScopeMood, bran: SkPathBuilder | null) {
   // Flake shape, scatter and fibre count are (art choice). Keep the same
   // subset of walls as the bake advances. Split bundles around each shard.
-  const strands = Math.round(7 + 3 * mood.strengthDelta + 1.5 * mood.tension);
-  // Let strong bundles bow between sites before the gas pulls them
-  // taut. Otherwise the early matrix exposes straight polygons (art choice).
-  const taut = max(0, mood.tension) * (0.32 + 0.68 * smooth(pressure));
-  const thickness = 1 + 0.85 * taut;
+  // Taut bundles use the finished contours below. Still place bran here.
+  const strands = mood.tension > 0 ? 0 : Math.round(7 + 3 * mood.strengthDelta + 1.5 * mood.tension);
+  if (!strands && !bran) return;
   const fray = max(0, -mood.strengthDelta);
-  const splay = max(0.24, min(1.35, 1 - 0.86 * (taut + min(0, mood.tension))));
+  const splay = max(0.24, min(1.35, 1 - 0.86 * mood.tension));
   for (const wall of walls) {
     const [x, y, nx, ny, lo, hi, i] = wall;
     const width = (thick ? 13 : 5) + 12 * (1 - pressure) + 5 * fatigue;
@@ -319,7 +317,7 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
       }
       strand(path, x - ny * start + nx * a, y + nx * start + ny * a,
         x - ny * center + nx * bow, y + nx * center + ny * bow,
-        x - ny * end + nx * b, y + nx * end + ny * b, thickness * (0.72 + 1.58 * sin(phase * 8) ** 4),
+        x - ny * end + nx * b, y + nx * end + ny * b, 0.72 + 1.58 * sin(phase * 8) ** 4,
         fatigue * min(46, (end - start) * 0.48) * sin(phase * 9));
     }
   }
@@ -485,6 +483,48 @@ function strand(path: SkPathBuilder, x: number, y: number, u: number, v: number,
   path.close();
 }
 
+// Offset the same quadratic control polygon as arc(), including the
+// shoulders of an open seam. Stagger the tapered ends so adjacent fibres
+// overlap along the wall. All distances and optical weights are art choices.
+function bindRim(path: SkPathBuilder, p: Float32Array, i: number, mood: ScopeMood,
+  fatigue: number, thick: boolean, open: boolean) {
+  const count = Math.round(3 + 2 * mood.tension + mood.strengthDelta);
+  const pitch = (thick ? 3.8 : 3.1) - 0.85 * mood.tension;
+  const band = new Float32Array(4 * N);
+  for (let lane = 0; lane < count; lane++) {
+    const phase = 7 * i + 2.4 * lane;
+    const start = open ? 2 : 0;
+    const length = open ? N - 3 : N;
+    for (let k = 0; k < length; k++) {
+      const j = (start + k) % N, prev = 2 * ((j + N - 1) % N), next = 2 * ((j + 1) % N);
+      const dx = p[next] - p[prev], dy = p[next + 1] - p[prev + 1];
+      const d = max(0.01, hypot(dx, dy));
+      const wave = sin(2 * j * turn + phase) + 0.45 * sin(5 * j * turn - phase);
+      const offset = 2.4 + lane * pitch + (1.5 - mood.tension + fatigue) * wave;
+      const width = (0.65 + 0.95 * mood.tension) * (0.72 + 0.28 * cos(phase + j * turn))
+        * sin(open ? PI * k / (length - 1) * 3 : (2 + lane % 3) * j * turn / 2 + phase) ** 2;
+      for (let side = 0; side < 2; side++) {
+        const r = (offset + side * width) / d;
+        const a = 2 * (side ? 2 * length - 1 - k : k);
+        band[a] = p[2 * j] + dy * r;
+        band[a + 1] = p[2 * j + 1] - dx * r;
+      }
+    }
+    // Opposite windings leave the middle empty. At a torn wall join
+    // the two edges at their tapered tips instead of closing the gap.
+    const span = (open ? 4 : 2) * length;
+    for (let first = 0; first < 4 * length; first += span) {
+      const last = first + span - 2;
+      path.moveTo((band[last] + band[first]) / 2, (band[last + 1] + band[first + 1]) / 2);
+      for (let a = first; a <= last; a += 2) {
+        const b = a === last ? first : a + 2;
+        path.quadTo(band[a], band[a + 1], (band[a] + band[b]) / 2, (band[a + 1] + band[b + 1]) / 2);
+      }
+      path.close();
+    }
+  }
+}
+
 function opening(age: number, start: number) {
   return smooth((age - start) / 0.03 - 1);
 }
@@ -624,6 +664,8 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
           }
         }
       }
+
+      if (mood.tension > 0) bindRim(fibres, p, i, mood, loose, settings.walls, open > 0);
 
       // Raking light on one shoulder, with shorter secondary reflections.
       for (let k = 0; k < N; k++) {

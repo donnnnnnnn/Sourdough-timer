@@ -369,15 +369,51 @@ These visual responses are art choices pending reference verification.
   worst ms, late/s, hitch/s and JS work at equal pane rates, both
   stationary and scrolling. CanvasKit does not measure phone pacing.
 
-Run `node tools/scope-check.cjs --details` to compare the 18 viewports
-and review 7 peak, measure radii, and sweep individual and combined
+At review 8, `node tools/scope-check.cjs --details` compared the 18 viewports
+and review 7 peak, measured radii, and swept individual and combined
 extremes. The busiest recipe is sampled every half-percent of plan.
-Add `--write` to refresh only the contact sheet. Set `SCOPE_FONT` to a
+See review 9 below for current sheet checks. Set `SCOPE_FONT` to a
 bold TTF outside macOS. Use `--seeds` for all three modes and
 `--wet-seeds` for the wet, weak-flour combination. The extreme sweep
 measured **1 pt** minimum clearance and **291** peak draws against
 a 300-draw ceiling. The 50-seed checks measured minima of **1 pt**
 for typical dough and **1.25 pt** for wet, weak dough.
+
+### [Scope review 9](animation-ideas/scope/claude-review-9.md)
+
+The [half-size comparison](animation-ideas/scope/review-9.png) shows
+14.5% protein and 3% salt at 50%, 100% and 130% of plan. The bottom row
+compares weak flour with typical dough before and after the change.
+All 16 unaffected review 8 panels match pixel for pixel, including
+typical dough at peak.
+
+Positive tension now puts tapered gold bundles along the final curved
+walls. At layout time, `bindRim` offsets the quadratic controls along
+the local outward normals. Each ribbon winds back on itself. The tips
+stop on either side of a tear so a merged pocket stays open. Slack
+and neutral dough retain the original bowed fibres. The existing
+opaque gas fills cover all patches’ strands, including loose ends
+during motion. The plan clock, tear timing and slow pass are unchanged.
+
+Run `node tools/scope-check.cjs --details` for the recipe sweep and
+50 seeded strong, salty layouts. The test isolates visible strand light
+by comparing the real fibre and gas passes with gas alone. It measures
+each transformed contour separately, including offscreen neighbours,
+after removing 1.5 pt inside the rim. More than 0.1% in any cell fails.
+Worst visible strand coverage was **0% across 12,405 cells** at
+50%, 100%, 130% and 160% of plan. A temporary half-opacity gas fill
+failed as expected at 0.191% for strong flour at peak.
+Use `--details --sheet --write` to refresh just the review 9 sheet.
+
+The fix adds no draws, clips or per-frame path construction. Typical
+draws at 50/100/130/160% remain **238/249/257/272**, with **291**
+at the busiest point of the recipe sweep. At 100% plan the median
+CanvasKit CPU foam time was 62.0 → 60.1 ms for strong flour and
+57.4 → 54.2 ms for high salt. Even the unchanged typical control
+varied from 67.5 to 69.6 ms (ten alternating batches of 30 frames
+at 390 × 844, after warmup, with other tests running). These noisy
+desktop timings show no clear penalty. Check fps, worst ms, late/s,
+hitch/s and JS work on the Pixel 9 at the same pane rate.
 
 ### How it draws
 
@@ -389,8 +425,8 @@ for typical dough and **1.25 pt** for wet, weak dough.
 - In `components/scopeScene.ts`, `buildScope(width, height, settings, seed)` creates the
   field on enable, resize, new bake or a change to **real**. `components/scopeFoam.ts` relaxes 28
   jittered sites, including sites beyond the edges. Weighted Voronoi
-  boundaries guide the fibres. The contour limits reserve room for
-  starch, yeast, buds and moving chains. Typed arrays hold the radii,
+  boundaries guide the slack fibres. Taut bundles follow the gas rims.
+  The contour limits reserve room for starch, yeast, buds and moving chains. Typed arrays hold the radii,
   wall segments, poses, grain offsets and random walk.
 - Call `layoutScope(field, st, mood)` when the dough state changes, normally
   every 0.5% of progress. It rebuilds three paths per patch.

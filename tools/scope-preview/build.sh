@@ -17,7 +17,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd); OUT=$HERE/dist
 mkdir -p "$OUT"
-cp "$HERE/index.html" "$OUT/"
+cp "$HERE/index.html" "$HERE/probe.html" "$OUT/"
 cp "$ROOT/node_modules/canvaskit-wasm/bin/full/canvaskit.js" "$ROOT/node_modules/canvaskit-wasm/bin/full/canvaskit.wasm" "$OUT/"
 
 bundle() { # <source root> <global name> <out file>
@@ -25,9 +25,11 @@ bundle() { # <source root> <global name> <out file>
   cp "$SRC/components/SkiaFermentationScene.tsx" "$OUT/.scene.bak"; cp "$SRC/components/scopeScene.ts" "$OUT/.scope.bak"
   echo 'export const __h = { buildLayout, recordScenePicture };' >> "$SRC/components/SkiaFermentationScene.tsx"
   printf '\nexport const __parts = { drawCells, drawStarch, drawRods, drawFoam, drawCrowd, drawScopeFast, lensCount: lenses.length };\n' >> "$SRC/components/scopeScene.ts"
+  [ -f "$SRC/components/scopeBake.ts" ] && BAKE="export * as bake from './scopeBake';" || BAKE=""
   cat > "$SRC/components/__web.ts" <<EOT
 export { __h } from './SkiaFermentationScene';
-export { buildScope, layoutScope, scopeProgress, __parts, scopeDough, DEFAULT_BAKE, setScopeRealism, getScopeRealism } from './scopeScene';
+export { buildScope, layoutScope, drawScopeSlow, scopeProgress, __parts, scopeDough, DEFAULT_BAKE, setScopeRealism, getScopeRealism } from './scopeScene';
+$BAKE
 export { setPerfFlags } from './perfFlags';
 export { computeDoughState, DEFAULT_INPUTS } from '../model/doughState';
 export { createPicture } from '@shopify/react-native-skia';

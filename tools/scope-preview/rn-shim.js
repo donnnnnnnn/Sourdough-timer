@@ -4,4 +4,6 @@ module.exports = {
   View: noop, Text: noop, StyleSheet: { create: (s) => s },
   AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
   NativeModules: {}, findNodeHandle: () => null,
+  // The page sets __scopeDpr to the scale it draws its canvases at.
+  PixelRatio: { get: () => globalThis.__scopeDpr || 1 },
 };

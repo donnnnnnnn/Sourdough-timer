@@ -1,0 +1,245 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scope raster probe</title>
+<body style="background:#000">
+<canvas id="gl"></canvas><canvas id="sw"></canvas>
+<script src="canvaskit.js"></script>
+<script>
+// Headless measurement page, driven by probe.cjs. Loads the Before and After
+// scene bundles and exposes window.Probe:
+//   layers(cfg)   per-layer cost: software raster ms and WebGL flush+finish ms
+//   draws(cfg)    per-draw-call software raster ms (immediate mode), grouped
+//   still(cfg)    RGBA pixels of one frame of each bundle + their pixel diff
+//   run(cfg)      real rAF frame intervals while painting one phone on WebGL
+const W = 390, H = 844;
+const TYPICAL = { hydration: 0.75, inoculation: 0.20, proteinPct: 12.7, wholeGrain: 0, salt: 0.02 };
+const MIX = { sizeSpread: true, bacteria: true, rodMotion: false, walls: false };
+window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
+  window.CanvasKit = CK;
+  for (const src of ['scene-before.js', 'scene.js']) {
+    await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.body.appendChild(s); });
+  }
+  const bundles = { before: window.SceneBefore, after: window.Scene };
+  function setup(S, cfg) {
+    const bake = { seed: cfg.seed || 0, tempF: cfg.tempF ?? 76, riseMarks: [], foldsAt: [], ...TYPICAL, ...(cfg.dough || {}) };
+    const field = S.buildScope(W, H, { ...MIX, ...(cfg.real || {}) }, bake.seed);
+    const f = Math.round((cfg.plan ?? 1) * 200) / 200;
+    const r = S.scopeDough(f, bake);
+    const scope = S.layoutScope(field, r.st, r.mood);
+    const X = { S, st: r.st, scope, sd: { st: r.st, layout: { scope }, W, H, dim: 1, progress: r.st.fermentation }, cache: { pic: null, frame: 0 } };
+    // cfg.bake: turn the mask cache on and run slow ticks until it is ready.
+    if (S.bake) {
+      S.bake.__defaults ??= { ...S.bake.tuning };
+      Object.assign(S.bake.tuning, S.bake.__defaults, cfg.tuning || {});
+      globalThis.__scopeDpr = cfg.dpr || 2;
+      S.bake.setScopeBake(0);
+      S.setPerfFlags({ scope: true, bake: !!cfg.bake });
+      S.bake.setScopeBake(cfg.bake ? (cfg.dpr || 2) : 0);
+      if (cfg.bake) {
+        const a = performance.now(); let ticks = 0, worst = 0;
+        while (S.bake.scopeBakeStatus(scope) !== 'on' && ticks < 400) {
+          const b = performance.now();
+          S.createPicture(c => S.drawScopeSlow(c, scope, r.st, 0)).ref.delete();
+          worst = Math.max(worst, performance.now() - b); ticks++;
+        }
+        X.bake = { status: S.bake.scopeBakeStatus(scope), ticks, totalMs: performance.now() - a, worstTickMs: worst };
+      }
+    }
+    return X;
+  }
+  const glCanvas = document.getElementById('gl'), swCanvas = document.getElementById('sw');
+  let glSurf = null, glDpr = 0, swSurf = null, swDpr = 0;
+  function surfaces(dpr) {
+    if (glDpr !== dpr) { glCanvas.width = W * dpr; glCanvas.height = H * dpr; glSurf = CK.MakeWebGLCanvasSurface(glCanvas); glDpr = dpr; }
+    if (swDpr !== dpr) { if (swSurf) swSurf.delete(); swSurf = CK.MakeSurface(W * dpr, H * dpr); swDpr = dpr; }
+  }
+  const glFinish = () => { const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl'); gl.finish(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); };
+  // sw: CPU raster, synchronous. glFlush: Skia's own CPU work for the GPU
+  // path (tessellation, path masks, issuing commands). gl: the same plus
+  // waiting for the (here: software) GPU to finish filling pixels.
+  // `make` records a fresh picture per repetition, as the app does every
+  // frame, so Skia's per-path caches cannot flatter the numbers.
+  function timePic(make, dpr, n) {
+    surfaces(dpr);
+    const out = {};
+    for (const [name, surf, sync] of [['sw', swSurf, null], ['gl', glSurf, glFinish]]) {
+      const c = surf.getCanvas();
+      let flushMs = 0, total = 0;
+      const once = () => {
+        const pic = make();
+        const a = performance.now();
+        c.clear(CK.BLACK); c.save(); c.scale(dpr, dpr); c.drawPicture(pic); c.restore();
+        surf.flush(); const f = performance.now(); flushMs += f - a; if (sync) sync();
+        total += performance.now() - a;
+        pic.delete();
+      };
+      once(); flushMs = 0; total = 0;
+      for (let i = 0; i < n; i++) once();
+      out[name] = total / n;
+      if (sync) out.glFlush = flushMs / n;
+    }
+    return out;
+  }
+  function parts(X, t) {
+    const P = X.S.__parts, s = X.scope, st = X.st;
+    const all = {
+      foam: c => P.drawFoam(c, s, t), crowd: c => P.drawCrowd(c, s, t), starch: c => P.drawStarch(c, s, st, t),
+      rodsSlow: c => P.drawRods(c, s, st, t, false), cells: c => P.drawCells(c, s, st, t),
+      fast: c => P.drawScopeFast(c, s, st, t, 1),
+    };
+    if (P.drawFoamParts) for (const k of Object.keys(P.drawFoamParts)) all['foam.' + k] = c => P.drawFoamParts[k](c, s, t);
+    return all;
+  }
+  window.Probe = {
+    layers(cfg) {
+      const X = setup(bundles[cfg.bundle || 'after'], cfg), dpr = cfg.dpr || 2, t = cfg.t ?? 7.3, n = cfg.n || 8;
+      const res = {};
+      res.empty = timePic(() => X.S.createPicture(() => {}).ref, dpr, n);
+      for (const [k, fn] of Object.entries(parts(X, t))) res[k] = timePic(() => X.S.createPicture(fn).ref, dpr, n);
+      const a = performance.now();
+      for (let i = 0; i < 30; i++) { const prev = X.cache.pic; X.S.__h.recordScenePicture(X.sd, t + i / 60, X.cache).ref.delete(); if (prev && prev !== X.cache.pic) prev.ref.delete(); }
+      res.recordJs = { sw: (performance.now() - a) / 30, gl: (performance.now() - a) / 30 };
+      if (X.bake) res.bake = X.bake;
+      res.whole = timePic(() => { if (X.cache.pic) X.cache.pic.ref.delete(); X.cache = { pic: null, frame: 0 }; return X.S.__h.recordScenePicture(X.sd, t, X.cache).ref; }, dpr, n);
+      return res;
+    },
+    // Every draw call is copied, with its matrix, into a picture per kind of
+    // draw (layer + shape + stroke width + shader); each picture is then timed.
+    draws(cfg) {
+      const X = setup(bundles[cfg.bundle || 'after'], cfg), dpr = cfg.dpr || 2, t = cfg.t ?? 7.3;
+      surfaces(dpr);
+      const track = swSurf.getCanvas();
+      const recs = new Map();
+      let count = 0;
+      // Area the GPU must shade: the draw's bounding box on screen, in screens.
+      const boxArea = (m, b, pad) => {
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) {
+          const X = m[0] * x + m[1] * y + m[2], Y = m[3] * x + m[4] * y + m[5];
+          x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
+        }
+        x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W, x1 + pad); y1 = Math.min(H, y1 + pad);
+        return Math.max(0, x1 - x0) * Math.max(0, y1 - y0) / (W * H);
+      };
+      const into = (label, op, bounds, pad = 0) => {
+        let r = recs.get(label);
+        if (!r) { r = { ops: [], n: 0, area: 0, verbs: 0 }; recs.set(label, r); }
+        r.n++; count++; r.area += boxArea(track.getTotalMatrix(), bounds, pad);
+        r.ops.push([track.getTotalMatrix(), op]);
+      };
+      const names = new Map();
+      const o = X.scope.optics;
+      for (const k of Object.keys(o)) if (o[k] && typeof o[k] === 'object') names.set(o[k], k);
+      let layer = '', shaderName = '?', stroke = false, width = 0;
+      const fake = {
+        save: () => track.save(), restore: () => track.restore(),
+        translate: (x, y) => track.translate(x, y), scale: (x, y) => track.scale(x, y), rotate: (d, x, y) => track.rotate(d, x, y),
+        drawColor() {}, drawPicture() {},
+        drawPath(path, paint) {
+          const p = paint.ref.copy(), builder = path.ref;
+          const snap = builder.snapshot ? builder.snapshot() : builder;
+          const label = `${layer} path ${stroke ? 'stroke w=' + width.toFixed(1) : 'fill'} ${shaderName}`;
+          into(label, c => {
+            const pp = builder.snapshot ? builder.snapshot() : builder;
+            c.drawPath(pp, p);
+            if (pp !== builder) pp.delete();
+          }, snap.getBounds(), stroke ? width / 2 : 0);
+          recs.get(label).verbs += snap.toCmds().length;
+          if (snap !== builder) snap.delete();
+        },
+        drawCircle(x, y, r, paint) {
+          const p = paint.ref.copy();
+          into(`${layer} circle ${shaderName}`, c => c.drawCircle(x, y, r, p), [x - r, y - r, x + r, y + r]);
+        },
+      };
+      const pen = o.paint, orig = pen.setShader.bind(pen), origStyle = pen.setStyle.bind(pen), origWidth = pen.setStrokeWidth.bind(pen);
+      pen.setShader = (sh) => { shaderName = names.get(sh) || (Array.isArray(o.beadBlend) && o.beadBlend.includes(sh) ? 'beadBlend' : '?'); return orig(sh); };
+      pen.setStyle = (st) => { stroke = (st === 1 || st === CK.PaintStyle.Stroke || (st && st.value === 1)); return origStyle(st); };
+      pen.setStrokeWidth = (w) => { width = w; return origWidth(w); };
+      track.save(); track.concat(CK.Matrix.invert(track.getTotalMatrix()) || CK.Matrix.identity());
+      for (const [k, fn] of Object.entries(parts(X, t))) { if (k.includes('.')) continue; layer = k; fn(fake); }
+      track.restore();
+      pen.setShader = orig; pen.setStyle = origStyle; pen.setStrokeWidth = origWidth;
+      const record = (ops) => () => {
+        const rec = new CK.PictureRecorder(), c = rec.beginRecording(CK.LTRBRect(-2000, -2000, 6000, 6000));
+        for (const [m, op] of ops) { c.save(); c.concat(m); op(c); c.restore(); }
+        const pic = rec.finishRecordingAsPicture(); rec.delete(); return pic;
+      };
+      const base = timePic(record([]), dpr, cfg.n || 5);
+      const rows = [];
+      for (const [label, r] of recs) {
+        const v = timePic(record(r.ops), dpr, cfg.n || 5);
+        rows.push({ label, n: r.n, area: r.area, cmds: r.verbs, sw: v.sw - base.sw, gl: v.gl - base.gl, glFlush: v.glFlush - base.glFlush });
+      }
+      return { draws: count, rows: rows.sort((p, q) => q.gl - p.gl) };
+    },
+    still(cfg) {
+      const dpr = cfg.dpr || 2, t = cfg.t ?? 7.3;
+      surfaces(dpr);
+      // cfg.gl reads the frame back from the WebGL surface (the GPU path).
+      const surf = cfg.gl ? glSurf : swSurf;
+      const grab = (S) => {
+        const X = setup(S, cfg);
+        // cfg.part draws one layer alone (foam, crowd, ...) instead of the frame.
+        const pic = cfg.part ? S.createPicture(parts(X, t)[cfg.part]) : S.__h.recordScenePicture(X.sd, t, X.cache);
+        const c = surf.getCanvas();
+        c.clear(CK.BLACK); c.save(); c.scale(dpr, dpr); c.drawPicture(pic.ref); c.restore(); surf.flush();
+        const px = c.readPixels(0, 0, { width: W * dpr, height: H * dpr, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB });
+        return new Uint8Array(px);
+      };
+      const a = grab(bundles.before), b = grab(bundles.after);
+      let max = 0, sum = 0, over1 = 0, over8 = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+        if (d > max) max = d; sum += d; if (d > 1) over1++; if (d > 8) over8++;
+      }
+      const n = a.length / 4;
+      const res = { max, mean: sum / n, over1: over1 / n, over8: over8 / n };
+      // The same diff at layout-point size (dpr × dpr pixels averaged): what
+      // survives once sub-pixel edge noise is averaged out.
+      const pw = W * dpr; let vmax = 0, vsum = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        let worst = 0;
+        for (let k = 0; k < 3; k++) {
+          let d = 0;
+          for (let v = 0; v < dpr; v++) for (let u = 0; u < dpr; u++) { const i = ((y * dpr + v) * pw + x * dpr + u) * 4 + k; d += a[i] - b[i]; }
+          worst = Math.max(worst, Math.abs(d) / (dpr * dpr));
+        }
+        vsum += worst; if (worst > vmax) vmax = worst;
+      }
+      res.viewMax = vmax; res.viewMean = vsum / (W * H);
+      if (cfg.png) {
+        const enc = (px) => { const img = CK.MakeImage({ width: W * dpr, height: H * dpr, alphaType: CK.AlphaType.Unpremul, colorType: CK.ColorType.RGBA_8888, colorSpace: CK.ColorSpace.SRGB }, px, W * dpr * 4); const bytes = img.encodeToBytes(); img.delete(); let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(s); };
+        res.before = enc(a); res.after = enc(b);
+        const d = new Uint8Array(a.length);
+        for (let i = 0; i < a.length; i += 4) { for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, Math.abs(a[i + k] - b[i + k]) * 16); d[i + 3] = 255; }
+        res.diff = enc(d);
+      }
+      return res;
+    },
+    // Real frame pacing: paint one phone on WebGL every rAF, record intervals.
+    run(cfg) {
+      const X = setup(bundles[cfg.bundle || 'after'], cfg), dpr = cfg.dpr || 2;
+      surfaces(dpr);
+      const ms = cfg.ms || 4000;
+      return new Promise(done => {
+        const gaps = []; let work = 0, last = 0, start = 0, t = 0;
+        const frame = (now) => {
+          if (!start) start = now; else gaps.push(now - last);
+          t += last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
+          const a = performance.now();
+          const prev = X.cache.pic;
+          const pic = X.S.__h.recordScenePicture(X.sd, t, X.cache);
+          const c = glSurf.getCanvas();
+          c.clear(CK.BLACK); c.save(); c.scale(dpr, dpr); c.drawPicture(pic.ref); c.restore(); glSurf.flush(); pic.ref.delete();
+          if (prev && prev !== X.cache.pic) prev.ref.delete();
+          work += performance.now() - a;
+          if (now - start < ms) requestAnimationFrame(frame);
+          else { gaps.sort((p, q) => p - q); done({ frames: gaps.length, fps: 1000 * gaps.length / (now - start), median: gaps[gaps.length >> 1], p95: gaps[Math.floor(gaps.length * 0.95)], worst: gaps[gaps.length - 1], work: work / (gaps.length + 1) }); }
+        };
+        requestAnimationFrame(frame);
+      });
+    },
+  };
+});
+</script>

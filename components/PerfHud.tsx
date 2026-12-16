@@ -210,6 +210,36 @@ export function PerfHud() {
             onPress={() => cycle('glass', ['on', 'plain'])}
           />
           <Chip
+            label="film"
+            value={flags.film ? 'on' : 'off'}
+            accent={flags.film}
+            onPress={() => setPerfFlags({ film: !flags.film })}
+          />
+          <Chip
+            label="bend"
+            value={flags.bend ? 'on' : 'off'}
+            accent={flags.bend}
+            onPress={() => setPerfFlags({ bend: !flags.bend })}
+          />
+          <Chip
+            label="grain"
+            value={flags.grain ? 'on' : 'off'}
+            accent={flags.grain}
+            onPress={() => setPerfFlags({ grain: !flags.grain })}
+          />
+          <Chip
+            label="scope"
+            value={flags.scope ? 'on' : 'off'}
+            accent={flags.scope}
+            onPress={() => setPerfFlags({ scope: !flags.scope })}
+          />
+          <Chip
+            label="real"
+            value={flags.real ? 'on' : 'off'}
+            accent={flags.real}
+            onPress={() => setPerfFlags({ real: !flags.real })}
+          />
+          <Chip
             label="sim"
             value={flags.demoProgress === null ? 'live' : `bulk ${Math.round(flags.demoProgress * 100)}%`}
             accent={flags.demoProgress !== null}

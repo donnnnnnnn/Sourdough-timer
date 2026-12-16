@@ -111,10 +111,415 @@ Chips (each flips a `perfFlags` value live, no rebuild):
 | `pane` | react / direct | (build #26) Glass pane pipeline: declarative Canvas vs JS-recorded picture + SkiaPictureView (the scene's own trick). Pixel-identical IF the blur renders; auto-falls back on a throw. |
 | `pane res` | 100% / 50% | (build #26) Pane surface backing resolution. Blurred content only, so visually identical; 4× fewer pixels per pane op. |
 | `glass` | on / plain | (build #26) DIAGNOSTIC: `plain` = panes skip blur + replay. Splits the frame cost between panes and scene in one tap. |
+| `scope` | off / on | Magnified darkfield scene. Off keeps the original scene and its film, bend and grain experiments. |
+| `real` | off / on | With scope enabled, off uses Donn’s mix. On enables all four realism settings. |
 | `sim` | live / bulk 85% / bulk 97% | Forces the scene to a late-bulk cast immediately — test the worst case without a 5-hour bake. Also un-dims the idle field while active. |
 
 The `sim` chip only affects the SCENE (organism density/progress feeding
 pane refresh periods); the real timer, captions and cards stay live.
+
+---
+
+## Astra’s microscope details (off by default)
+
+Long-press **· perf ·**, choose **sim bulk 85%** and compare each chip
+off → on → off with the other settings unchanged. Wait three seconds
+after each tap, then compare several windows at rest and while scrolling.
+Repeat at 97%. Watch for lower fps or higher worst ms, late/s, hitch/s
+and JS work (avg/max) with similar panes/s. Check the first tap separately.
+These are drawing costs. Pixel 9 frame times still need measuring.
+
+### `film` — bubble rim
+
+Look for a fine golden seam with a soft outer glow and a reflection
+rocking near the upper left edge. The fast layer scales one fixed radial
+gradient by bubble radius and fades it with the scratch paint. The existing
+wobble moves the white dot. Size, position, timing and fade stay on the
+original curves. Each visible bubble takes two draws instead of three,
+including on pane replay. The gradient covers a disc of radius 1.6 times
+the bubble radius. It replaces the fill and one masked stroke (or one
+gradient ring with `ring:grad`). Other rings still follow the ring chip.
+
+### `bend` — curved violet chains
+
+Watch the ends of a long violet chain as it turns. Each rod follows the
+local slope of the same curve that places its center. A split rod’s two
+halves and dividing line turn together. Centers, counts, paths of the green
+specks and division state stay unchanged. Layout stores one angle per rod.
+Slow recordings share one sine/cosine pair per chain for center placement
+and use an extra pair only for an angled split rod. The same rotations
+are recorded with new angles. Draw and blur counts stay fixed on replay.
+
+### `grain` — depth in amber cells
+
+Watch the flecks just inside a large gold cell. Larger flecks catch a
+paler light and slide slightly against smaller ones as the cell breathes.
+Layout caches directions and eight signed depth values per cell using
+the existing seeded samples. One shared tilt per cell moves each grain by
+at most 9% of the cell radius. There is no per-grain trigonometry during
+recording. The original dot count, sizes, alpha cutoff, blur passes and
+replay draw counts are unchanged. The motion is an optical effect only.
+
+### Local drawing check
+
+CanvasKit, 411 × 760, default inputs without folds, 7.5 seconds into the
+animation. Counts include one slow and one fast pass, excluding cards.
+
+| Bulk | Original | film alone | bend alone | grain alone |
+|------|---------:|-----------:|-----------:|------------:|
+| 50% | 458 | 447 | 458 | 458 |
+| 85% | 418 | 414 | 418 | 418 |
+| 97% | 302 | 299 | 302 | 302 |
+
+With all three off, warmed-up frames matched `47da490` at these points
+and at 0% and 6%. All eight switch combinations also rendered at 85% and
+97% with both the default settings and gradient rings/glows, stacked
+strands and culling off. This check does not measure Android frame pacing.
+
+---
+
+## Astra round 2 — `scope` (off by default)
+
+Long-press **· perf ·**, choose **sim bulk 85%**, then tap **scope**.
+Look for a tall opening above the central gold cells. At 97% another
+pair joins below them and the right edge opens up. The violet chains
+flex along the walls. Check scope off → on → off at each stage, both
+still and scrolling. Keep the other chips fixed. Check the first tap
+separately, then compare fps, worst ms, late/s, hitch/s and JS work
+at similar panes/s after three seconds.
+
+With **scope** on, toggle **real** off → on → off. Look for much less
+motion in the sharp chains and thicker walls. Both settings keep the
+crowded lilac pairs and the wider range of air pocket sizes. Both chips default to off.
+
+### [Review 4](animation-ideas/scope/claude-review-4.md) — the baker’s clock
+
+Only live bulk with scope enabled uses `scopeProgress(elapsed / planned)`.
+Linear segments join (0%, 0%), (100%, 56%), (120%, 65%) and (160%, 100%).
+Review 6 rounds live plan time before the rise adjustment and clamps
+the adjusted fraction to 0–160%. The default recipe reaches Peak Bulk at the planned
+finish and the model labels it over-fermented around 118% of the plan.
+These are visual choices. The timer, dough model, other scene and HUD
+simulation keep their existing clocks. **Sim 85%** still means 85% on
+the model curve.
+
+- Early on, look for three big pockets among small ones. This borrows
+  the look of a cut loaf, including holes normally associated with baking.
+- At the planned finish, the walls glisten, the network is intact and
+  the strongest axis swells about 5.3% every five seconds.
+- Past the target, four pairs merge in stages. The other pockets
+  shrink unevenly, fibres bow and fray and the breath eases to 3.4%
+  every 6.6 seconds. The film opacity stays between 76% and 100%.
+
+The [science audit](animation-ideas/scope/science-audit.md) records the
+evidence and artistic choices. The reference books are still pending.
+For the browser, call `setScopeRealism` with any subset of `sizeSpread`,
+`bacteria`, `rodMotion` and `walls`. Read back with `getScopeRealism()`,
+then rebuild the field and layout. Settings belong to the new field.
+The phone uses the module defaults unless **real** is on.
+On the 100% still, a sample along neighbouring site centres within
+154 pt of each other gave mean wall gaps of about 32% of the mean
+cell width in beautiful mode and 49% in realistic mode after review 5.
+
+### [Review 5](animation-ideas/scope/claude-review-5.md) — reading the crumb
+
+- From 25% to 70% of plan, three existing cells stretch along open
+  diagonals. At 50% their long axes measure 2.6–2.9 times the mean
+  diameter of nearby cells in beautiful mode. Their short axes fill
+  out as the surrounding cells catch up by 85%.
+- At 115% the fibres start to sag. At 130% one seam has opened, two
+  patches have tightened and five cells there are 22–25% smaller than
+  at peak in beautiful mode. Fibre opacity is down 25%, rim brightness
+  down 20% and the breath takes 6.1 seconds. Three seams are open at
+  145% and four at 160%. Opposing offsets on cubic curves give slack
+  fibres an S bend. All contour and fibre changes happen at layout.
+- With realistic walls, the film brightens and the fibre bundles widen.
+  Site spacing limits the few pinched contacts. Realistic size spread
+  makes smaller sites lag progressively. Both limits also guide placement
+  of the [background chains](animation-ideas/scope/plan-100-beautiful-wall-2x.png).
+  The crop replays a 200 × 190 pt area at twice the still magnification.
+
+### Scope review 6A
+
+Earlier fibre buckling and local shrinkage accompany a roughly 10% loss of
+rim light at 115%. The first pair pulls toward its shared bisector before
+opening. At 25–70% the three long axes span 2–3 neighbouring cell widths.
+All changes reuse the existing layout paths and draw passes. Review 6 stills
+use 390 × 844 in docs/animation-ideas/scope/review-6.
+
+### Scope review 6B
+
+The bake seed controls field reflections, site and specimen offsets, pockets,
+slump locations, seam order and timing, starter vigour and wall colonies.
+A layout-only clearance and bidirectional merge check rejects candidates
+before path creation. After eight misses use the original anchors. Run
+`node tools/scope-check.cjs --seeds` for the more expensive CanvasKit check
+of 50 seeds in beautiful, realistic and mixed modes, with peak and fully torn masks and all 201 steps
+forward and back. Crowd motion samples the same long noise table as the
+other layers. At 6.5 samples/s its shortest repeat exceeds 157 seconds.
+No additional draws or per-frame paths.
+
+### [Scope review 6C](animation-ideas/scope/claude-review-6.md)
+
+Use `buildScope(width, height, settings, bake.seed)` once per field.
+Feed `scopeDough(elapsed / planned, bake)` into `layoutScope(field, st, mood)`.
+The timer passes the start timestamp, dial temperature, fold fractions and
+rise marks. Live layouts update on input changes and half-percent plan
+steps. The simulation buttons keep their model clock and default bake.
+
+- The latest observation offsets estimated rise. Half the gap divided by
+  local slope nudges the visual timeline by at most 15% of plan. The gas
+  fraction is relative to 65% rise and saturates at the space reserved
+  for each pocket. All of these rules are visual approximations.
+- The plan already accounts for temperature. The dial changes yeast
+  vigour, violet rod visibility and wall slack. The 5.4% stretch ceiling
+  protects clearance. A warm colony adds one cached path and up to one
+  stroke per slow picture. The other layers keep their draw passes.
+- Early folds reduce the excess tunnel width. Unfolded dough retains
+  irregular pockets at peak. Each fold settles over 3% of plan, with
+  a brief dip and brighter, straighter fibres. The fold events also
+  reach the unmodified dough model.
+
+[Review 6 stills](animation-ideas/scope/review-6) include the default field
+at 50%, 100% and 115%, four folds at 10/20/30/40%, the 68 and 88 °F
+comparison and seeds 1–3. Time-zero draws match 545fbb1 in both modes
+at 50/100/130/160% (238/249/257/272). These are CanvasKit primitive counts.
+Use `--inputs` to check folded fields at 68, 81 and 88 °F.
+
+### [Scope review 7](animation-ideas/scope/claude-review-7.md)
+
+With **scope** on and **real** off, the app uses realistic size spread and
+bacteria count with beautiful rod motion and wall thickness. The preview
+can set each switch independently. At 50/100/130/160% of plan the mixed
+default costs **238/249/257/272** primitive draws at time zero. Extra rods
+share the existing colony paths. Compare scrolling and stationary HUD
+readings at equal pane rates, especially fps, worst ms, late/s, hitch/s
+and JS work. CanvasKit cannot measure Pixel 9 frame pacing.
+
+Pass the five optional numbers through `ScopeBake` to `scopeDough`. The
+timer owns the plan. This branch leaves the store hookup to Claude.
+The model still gets `DEFAULT_INPUTS` at 76 °F and the same folds.
+Only the existing rise observation can nudge the plan fraction.
+The [five stills](animation-ideas/scope/review-7) use seed zero at 390 × 844.
+
+- At 75% water, 12.7% protein, 20% starter, 2% salt and no whole grain,
+  the visual multipliers are neutral. The hydration ramp is divided by
+  its 75% value (1.048). Wetter pockets expand within their reserved
+  clearance, with thinner rims, more waviness and a looser breath.
+- Weaker flour opens seams earlier and thins the fibre bundles. The
+  field caches one alternate lattice and colony set for five or six
+  merges. Only the extra pairs need new contour axes. Whole grain
+  tightens pockets and advances tears. Amber flakes interrupt the
+  bundles and cost one combined path and one slow draw when present.
+- Starter changes early cell density, easing out between 40% and 80%
+  of plan. Whole grain boosts violet colonies. Salt changes activity,
+  strand alignment and pocket size. Combined visual multipliers are
+  bounded at 0.5–1.8. These are art choices pending book verification.
+- Between 90% and 99% model progress the last buds overlap the busiest
+  rod chains. A cache of 33 additive gradient blends draws each partly
+  focused small starch grain in one pass. It rounds focus to the nearest
+  1/32 in that window. Other stages retain the original two passes.
+  All geometry and shaders are built outside the frame loop.
+
+At commit `9303b8e`, `--details` compared the five stills, checked timing
+with marks and folds, and swept nine individual extremes plus three
+combinations. Review 8 replaces those comparisons with the contact sheet.
+The sweep checks mixed clearance at peak and full collapse, paths
+forward and backward, all three draw modes and the late overlap at
+half-percent intervals. Review 7 measured a 1 pt minimum gap and 290
+peak draws against the 292 ceiling. The standard 50 seeds passed in
+all three modes with a 1 pt minimum gap. Of those, 37 passed first
+try, nine needed one retry and four needed two.
+
+Use `--wet-seeds` for the tighter combination of 95% water, 9% protein,
+40% starter and 1% salt at 81 °F. It checks all 50 mixed fields at
+49% and 100% model progress, including the two extra weak-flour seams.
+All 50 passed with a minimum measured gap of 0.25 pt.
+
+### [Scope review 8](animation-ideas/scope/claude-review-8.md)
+
+The [phone comparison](animation-ideas/scope/review-8.png) shows the
+mixed **scope** setting with **real** off. Read across each row with
+typical dough in the middle. Starter is shown at 30% of plan, all other
+rows at 100%. The timer, rise correction, folds and model inputs are
+unchanged. Claude connects the five optional fields to the store at merge.
+These visual responses are art choices pending reference verification.
+
+- At peak, the mean pocket radius across 28 sites is 0.697× typical
+  at 60% water and 1.376× at 90%. Wet dough increases site spacing
+  around the field centre. Inverse scaling keeps foreground yeast,
+  starch and rods at their original size. Some peripheral sites move
+  out of view. Each pocket stays inside its reserved space. Rounder
+  contours, thicker rims and less movement distinguish stiff dough.
+- Flour strength and salt control the number, length, alignment and
+  brightness of fibres in each existing patch path. Weak walls sag at
+  115%. Strong flour delays tears by up to 15% of plan, then catches
+  up by collapse. Whole grain adds larger flakes and a warm film tint.
+  The flakes and tint cost two slow draws total when present.
+- Starter scales the early yeast and colony response from 0.5× to
+  1.8×, limited to the nine available yeast sites. It fades out from
+  40% to 80% of plan. Temperature biases the two Gaussian responses
+  separately. Cool dough keeps gold yeast visible as violet rods dim.
+  Salt and temperature change jitter speed without increasing travel.
+  Motion and microbial multipliers are bounded at 0.45–1.9×.
+- The same paths, gradients and split passes handle all settings.
+  Wet layouts add a scale transform per pass. The frame loop uses
+  scalar arithmetic for motion and density. At 50/100/130/160% the
+  typical time-zero counts remain **238/249/257/272**. Compare fps,
+  worst ms, late/s, hitch/s and JS work at equal pane rates, both
+  stationary and scrolling. CanvasKit does not measure phone pacing.
+
+At review 8, `node tools/scope-check.cjs --details` compared the 18 viewports
+and review 7 peak, measured radii, and swept individual and combined
+extremes. The busiest recipe is sampled every half-percent of plan.
+See review 9 below for current sheet checks. Set `SCOPE_FONT` to a
+bold TTF outside macOS. Use `--seeds` for all three modes and
+`--wet-seeds` for the wet, weak-flour combination. The extreme sweep
+measured **1 pt** minimum clearance and **291** peak draws against
+a 300-draw ceiling. The 50-seed checks measured minima of **1 pt**
+for typical dough and **1.25 pt** for wet, weak dough.
+
+### [Scope review 9](animation-ideas/scope/claude-review-9.md)
+
+The [half-size comparison](animation-ideas/scope/review-9.png) shows
+14.5% protein and 3% salt at 50%, 100% and 130% of plan. The bottom row
+compares weak flour with typical dough before and after the change.
+All 16 unaffected review 8 panels match pixel for pixel, including
+typical dough at peak.
+
+Positive tension now puts tapered gold bundles along the final curved
+walls. At layout time, `bindRim` offsets the quadratic controls along
+the local outward normals. Each ribbon winds back on itself. The tips
+stop on either side of a tear so a merged pocket stays open. Slack
+and neutral dough retain the original bowed fibres. The existing
+opaque gas fills cover all patches’ strands, including loose ends
+during motion. The plan clock, tear timing and slow pass are unchanged.
+
+Run `node tools/scope-check.cjs --details` for the recipe sweep and
+50 seeded strong, salty layouts. The test isolates visible strand light
+by comparing the real fibre and gas passes with gas alone. It measures
+each transformed contour separately, including offscreen neighbours,
+after removing 1.5 pt inside the rim. More than 0.1% in any cell fails.
+Worst visible strand coverage was **0% across 12,405 cells** at
+50%, 100%, 130% and 160% of plan. A temporary half-opacity gas fill
+failed as expected at 0.191% for strong flour at peak.
+Use `--details --sheet --write` to refresh just the review 9 sheet.
+
+The fix adds no draws, clips or per-frame path construction. Typical
+draws at 50/100/130/160% remain **238/249/257/272**, with **291**
+at the busiest point of the recipe sweep. At 100% plan the median
+CanvasKit CPU foam time was 62.0 → 60.1 ms for strong flour and
+57.4 → 54.2 ms for high salt. Even the unchanged typical control
+varied from 67.5 to 69.6 ms (ten alternating batches of 30 frames
+at 390 × 844, after warmup, with other tests running). These noisy
+desktop timings show no clear penalty. Check fps, worst ms, late/s,
+hitch/s and JS work on the Pixel 9 at the same pane rate.
+
+### How it draws
+
+- [Claude’s second review](animation-ideas/scope/claude-review-2.md)
+  replaces the separate bubbles and gluten sheets with a single foam.
+  The scene compresses the gas cells to fit the eyepiece. Sizes and
+  timing are illustrative. Only the README is in `docs/references/`,
+  so the source marks the science for verification.
+- In `components/scopeScene.ts`, `buildScope(width, height, settings, seed)` creates the
+  field on enable, resize, new bake or a change to **real**. `components/scopeFoam.ts` relaxes 28
+  jittered sites, including sites beyond the edges. Weighted Voronoi
+  boundaries guide the slack fibres. Taut bundles follow the gas rims.
+  The contour limits reserve room for starch, yeast, buds and moving chains. Typed arrays hold the radii,
+  wall segments, poses, grain offsets and random walk.
+- Call `layoutScope(field, st, mood)` when the dough state changes, normally
+  every 0.5% of progress. It rebuilds three paths per patch.
+  One contour path serves both dark interiors and luminous rims. The
+  others hold the reflections and fibres. Inflation follows rise. Damage and lost integrity open the matrix.
+  Four to six selected walls thin and pull apart over six percentage points
+  each on the model curve. The opening
+  follows progress in both directions. The timer and dough model
+  are unchanged.
+- [Review 3](animation-ideas/scope/claude-review-3.md) strengthens the
+  diagonal wave. Each of seven patches expands most along an axis that
+  swings by ±6°. The perpendicular stretch is 24% as large. The pivots
+  keep crowded junctions clear. Long violet chains share their bend
+  between both ends. Each tearing pair still moves as one patch.
+- Pressure and gluten strength set the swell, with a 5.4% ceiling.
+  Damage and lost integrity soften and slow it late. A clock shared
+  across layouts advances the wave by elapsed time at the current rate
+  to avoid a jump when progress changes. Seeded noise varies the timing.
+  The fourth motion value brightens the rims on expansion and slides
+  the existing reflections along them. This costs one extra translation
+  per patch and a noise sample per visible long chain. The frame loop
+  reuses the clock and four motion values per patch.
+- The slow picture spends 50 draws on white-flour foam, up from eight in `d51c2ca`.
+  One film spans the screen. Each patch draws its fibres, fills its dark
+  cells, strokes the contours four times and adds reflections. The
+  other slow draws cover silver starch, most rods and gold yeast. Up to
+  nine mothers and four buds fit at peak. Sugar reveals chipped starch.
+  Activity, fermentation and sugar affect fullness and budding. Acidity,
+  activity and late damage affect the visible rod population.
+- Four seeded paths hold the background rods. Supporting planes
+  reserve the full gas contours, tear openings, peak stretch and drift.
+  This lets the same chains stay in place as progress changes. Layout
+  sets the visibility of each group from activity and acidity. The
+  slow picture moves each group together. Four strokes give the soft
+  background and brighter middle layer rounded caps and diffuse edges.
+  A fifth stroke adds the later population and a sixth adds warm colonies. A cached mirrored gradient
+  varies the light along the rods. The crowded setting shortens them
+  slightly so individual pairs stay legible. No per-rod work for these
+  paths during frame recording.
+- The fast picture adds selected sharp rods, a source-over vignette and, when
+  idle, a black wash. Both pictures use the same stage motion, with
+  bounded parallax and jitter. The focus sweeps over roughly 11 seconds,
+  mixing sharp and diffuse gradient profiles at up to two body draws
+  per specimen. The scene reuses one scratch paint, cached shaders and
+  paths without mask filters or recorded blur. Panes replay the same
+  picture. Reduce Motion uses the existing 7.5 s still. With scope off,
+  all original scene chips work as before.
+
+### CanvasKit check
+
+Run `node tools/scope-check.cjs --sweep` from the repository root.
+It replays both recorded layers on black, compares seven 390 × 844 stills,
+checks that temperature changes the field and counts primitive draws.
+Use `--write` to regenerate those seven PNGs.
+The table below records the previous review 5 stills at 2× with no folds.
+Totals at time zero include both full passes and exclude the wrapper
+and glass panes. The baseline is `60760cc` at identical model steps.
+Rod counts include all background paths with positive opacity and
+exclude the foreground chains (up to 43 more rods). The last group
+continues to brighten past 100% as acidity rises.
+
+| Plan | Model | Review 4 draws | Beautiful draws | Realistic draws | Background rods, beautiful / realistic |
+|------|------:|---------------:|----------------:|----------------:|---------------------------------------:|
+| [50%](animation-ideas/scope/plan-050-beautiful.png) | 28% | 236 | 238 | 238 | 228 / 881 |
+| [100%](animation-ideas/scope/plan-100-beautiful.png) | 56% | 248 | 249 | [249](animation-ideas/scope/plan-100-realistic.png) | 344 / 1,117 |
+| [115%](animation-ideas/scope/plan-115-beautiful.png) | 63% | 253 | 253 | 253 | 344 / 1,117 |
+| [130%](animation-ideas/scope/plan-130-beautiful.png) | 74% | 257 | 257 | [257](animation-ideas/scope/plan-130-realistic.png) | 344 / 1,117 |
+| [145%](animation-ideas/scope/plan-145-beautiful.png) | 87% | 261 | 261 | 261 | 344 / 1,117 |
+| [160%](animation-ideas/scope/plan-160-beautiful.png) | 100% | 272 | 272 | 272 | 344 / 1,117 |
+
+The older `p…` stills and [85% clip](animation-ideas/scope/wall-motion-85.mp4)
+show review 3. Across 1,800 samples per stage (30/s), at 85% model
+progress, draws ranged from 393–420 in the original scene and 234–278
+in either scope mode. At 97% the ranges were 287–302 and 241–277.
+Every sample stayed below the original.
+At 85% with 87% hydration, beautiful mode peaked at 288 at 90°F and
+266 at 65°F. A whole-grain bake with 90% hydration and flour strength
+1 peaked at 290.
+
+Both modes scrub all 201 model steps forward and back. The sweep checks
+four reversible merges, site retention, the timeline and independent
+switches. It measures 12 diameters through each sampled site, checks
+the tunnels and dense patches and follows the drop in brightness and
+breathing after peak. It samples 480 poses at 0.2 s intervals at each
+of 12 model steps. The 4× coverage masks compare yeast, buds, starch and rod bodies
+(excluding glow) to full swell, rest and full contraction at five axis
+angles. They include the entire drift range of all background chains.
+The review 6 default bake gave minimum sampled gaps of 1 pt in beautiful mode and 3.25 pt in
+realistic mode. Separate patches kept a wall between gas interiors.
+
+The combined paths have many segments. Draw counts alone cannot predict
+Android frame pacing or glass readability. Those checks still need the
+Pixel 9.
 
 ---
 

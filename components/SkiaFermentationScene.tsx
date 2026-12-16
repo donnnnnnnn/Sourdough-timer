@@ -100,6 +100,10 @@ import {
   subscribePerfFlags,
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
+import {
+  buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, scopePlan,
+  scopeDough, DEFAULT_BAKE, type ScopeBake, type Scope,
+} from './scopeScene';
 
 /** Clock position the scene freezes at when Reduce Motion is on (seconds). */
 const STILL_FRAME_SEC = 7.5;
@@ -237,6 +241,9 @@ const SCRATCH_PATH = Skia.Path.Make();
 let GLOW_GRAD = false; // halo(): gradient-disc substitution instead of MaskFilter
 let RING_GRAD = false; // ring(): gradient-annulus substitution instead of MaskFilter
 let STRAND_STACK = false; // drawStrand(): 3 stacked strokes instead of MaskFilter
+let BUBBLE_FILM = false;
+let LAB_BEND = false;
+let GRAIN_DEPTH = false;
 let A_FLOOR = 0.002; // dot/halo/ring skip threshold (cull flag raises it)
 let ORB_FLOOR = 0; // glowOrb both-channels skip threshold
 function syncPerfMirrors() {
@@ -244,6 +251,9 @@ function syncPerfMirrors() {
   GLOW_GRAD = f.glow === 'grad';
   RING_GRAD = f.ring === 'grad';
   STRAND_STACK = f.strand === 'stack';
+  BUBBLE_FILM = f.film;
+  LAB_BEND = f.bend;
+  GRAIN_DEPTH = f.grain;
   A_FLOOR = f.cull ? 0.012 : 0.002;
   ORB_FLOOR = f.cull ? 0.008 : 0;
 }
@@ -561,11 +571,11 @@ interface YeastCell {
   rotSpeed: number;
   scars: { a: number; d: number }[];
   siblings: { a: number; d: number; r: number }[];
-  /** Cytoplasm grain constants (angle, dist as fraction of r, radius, alpha
+  /** Cytoplasm grain constants (direction, dist as fraction of r, radius, alpha
    * roll) — precomputed so the draw loop doesn't allocate a seeded RNG
-   * closure per cell per frame. Values are byte-identical to what the old
-   * per-frame mulberry32(idx*17+131) stream produced. */
-  grains: { ga: number; gdFrac: number; gr: number; gaMul: number }[];
+   * closure per cell per frame. Keep the original seeded samples. */
+  grains: { ux: number; uy: number; gdFrac: number; gr: number; gaMul: number }[];
+  grainXYZ: Float32Array; // alternative positions in cell space, one triple per grain
 }
 interface LabChain {
   x: number;
@@ -577,6 +587,7 @@ interface LabChain {
   br: number;
   bright: number;
   curve: number;
+  tangent: Float32Array; // radians relative to chain axis, indexed by rod
   swayP: number;
   driftP: number;
   rotSpeed: number;
@@ -723,17 +734,29 @@ function buildYeast(st: DoughState, W: number, H: number): YeastCell[] {
     }
     // Grain constants, consumed from the SAME seeded stream and in the SAME
     // order as the old per-frame code (ga, gd, size, alpha per grain), so the
-    // rendered grains are pixel-identical. 8 = the max the live count
+    // default grains are pixel-identical. 8 = the max the live count
     // formula (5 + floor(bright·twinkle·3)) can ever request.
     const grng = mulberry32(i * 17 + 131);
-    const grains: { ga: number; gdFrac: number; gr: number; gaMul: number }[] = [];
+    const grains: YeastCell['grains'] = [];
+    const grainXYZ = new Float32Array(8 * 3);
     for (let gi = 0; gi < 8; gi++) {
+      const angle = grng() * TAU;
+      const distanceRoll = grng();
+      const sizeRoll = grng();
       grains.push({
-        ga: grng() * TAU,
-        gdFrac: grng() * 0.68,
-        gr: lerp(0.5, 1.3, grng()),
+        ux: Math.cos(angle),
+        uy: Math.sin(angle),
+        gdFrac: distanceRoll * 0.68,
+        gr: lerp(0.5, 1.3, sizeRoll),
         gaMul: grng(),
       });
+      // Spread the depth variant around the bright center. Golden-angle
+      // spacing with seeded jitter keeps even a five-grain subset scattered.
+      const azimuth = (gi + i) * 2.39996323 + angle * 0.18;
+      const radius = lerp(0.32, 0.68, distanceRoll);
+      grainXYZ[3 * gi] = Math.cos(azimuth) * radius;
+      grainXYZ[3 * gi + 1] = Math.sin(azimuth) * radius;
+      grainXYZ[3 * gi + 2] = 2 * sizeRoll - 1; // far (-1) to near (+1)
     }
     cells.push({
       x,
@@ -752,6 +775,7 @@ function buildYeast(st: DoughState, W: number, H: number): YeastCell[] {
       scars,
       siblings,
       grains,
+      grainXYZ,
     });
   }
   return cells;
@@ -767,7 +791,7 @@ function buildLAB(st: DoughState, W: number, H: number): LabChain[] {
     const beads = 2 + Math.floor(rng() * 4); // 2..5 (doublet → long chain)
     // one chain in ~three is caught mid-division (a bead with a septum)
     const fissionBead = rng() < 0.34 ? Math.floor(rng() * beads) : -1;
-    out.push({
+    const chain: LabChain = {
       x: lerp(38, W - 38, rng()),
       y: lerp(50, H - 50, rng()),
       seed: (i + 1) / (chains + 1),
@@ -777,12 +801,20 @@ function buildLAB(st: DoughState, W: number, H: number): LabChain[] {
       br: lerp(4.5, 6.5, rng()),
       bright,
       curve: (rng() * 2 - 1) * 0.06, // gentle chain curvature
+      tangent: new Float32Array(beads),
       swayP: lerp(4.0, 5.4, rng()),
       driftP: lerp(4.8, 6.2, rng()),
       rotSpeed: (rng() * 2 - 1) * 0.09,
       fissionBead,
       twkP: lerp(2.6, 4.0, rng()),
-    });
+    };
+    // Centerline y = curve * x². Its slope is fixed in chain space.
+    const step = chain.br * 1.5;
+    for (let b = 0; b < beads; b++) {
+      const along = (b - (beads - 1) / 2) * step;
+      chain.tangent[b] = Math.atan(2 * chain.curve * along);
+    }
+    out.push(chain);
   }
   return out;
 }
@@ -1105,10 +1137,22 @@ function drawYeast(canvas: any, layout: SceneLayout, st: DoughState, time: numbe
     // look. Constants precomputed in buildYeast (this loop used to allocate a
     // seeded-RNG closure per cell per frame).
     const grainN = Math.min(cell.grains.length, 5 + Math.floor(bright * 3));
+    // Reuse the ±5% breathing wave for a small tilt. With depth enabled
+    // the centers sit at .32–.68r before projection, at most .77r after.
+    const tiltShift = (s - 1) * 1.8;
+    const xyz = cell.grainXYZ;
     for (let gi = 0; gi < grainN; gi++) {
       const g = cell.grains[gi];
-      const gd = g.gdFrac * r;
-      dot(canvas, Math.cos(g.ga) * gd, Math.sin(g.ga) * gd, g.gr, P.amberCore, 0.16 * bright * g.gaMul);
+      const alpha = 0.16 * bright * g.gaMul;
+      if (GRAIN_DEPTH) {
+        const k = 3 * gi;
+        const depth = xyz[k + 2];
+        const gx = (xyz[k] + depth * tiltShift) * r;
+        dot(canvas, gx, xyz[k + 1] * r, g.gr, depth > 0 ? P.whiteHot : P.amberCore, alpha);
+      } else {
+        const gd = g.gdFrac * r;
+        dot(canvas, g.ux * gd, g.uy * gd, g.gr, P.amberCore, alpha);
+      }
     }
 
     // Ring-shaped bud scars from past divisions
@@ -1186,21 +1230,24 @@ function drawLAB(canvas: any, layout: SceneLayout, st: DoughState, time: number)
     const step = ch.br * 1.5;
     const cx = ch.x + d.dx + fl.fx;
     const cy = ch.y + d.dy + fl.fy;
-    const angDeg = baseAng * (180 / Math.PI);
+    const ca = Math.cos(baseAng);
+    const sa = Math.sin(baseAng);
     for (let b = 0; b < ch.beads; b++) {
       const along = (b - (ch.beads - 1) / 2) * step;
       const bend = along * along * ch.curve;
-      const ca = Math.cos(baseAng);
-      const sa = Math.sin(baseAng);
       const x = cx + ca * along - sa * bend;
       const y = cy + sa * along + ca * bend;
+      const rodAngle = LAB_BEND ? baseAng + ch.tangent[b] : baseAng;
+      const angDeg = rodAngle * (180 / Math.PI);
       const poleBoost = b === 0 || b === ch.beads - 1 ? 1.25 : 1.0;
 
       if (b === ch.fissionBead) {
         // mid-division: two sub-orbs with a pinched septum
         const sep = ch.br * 0.55;
-        const ox = ca * sep * 0.5;
-        const oy = sa * sep * 0.5;
+        const ux = LAB_BEND ? Math.cos(rodAngle) : ca;
+        const uy = LAB_BEND ? Math.sin(rodAngle) : sa;
+        const ox = ux * sep * 0.5;
+        const oy = uy * sep * 0.5;
         halo(canvas, x, y, ch.br * 1.7, P.lab, 0.12 * bright, ch.br);
         // each half is a capsule
         canvas.save();
@@ -1216,10 +1263,10 @@ function drawLAB(canvas: any, layout: SceneLayout, st: DoughState, time: number)
         glowOrb(canvas, 0, 0, ch.br * 0.72, P.labHot, P.lab, 0.8 * bright, 0.5 * bright);
         canvas.restore();
         // faint septum constriction line
-        const sx1 = x - sa * ch.br * 0.6;
-        const sy1 = y + ca * ch.br * 0.6;
-        const sx2 = x + sa * ch.br * 0.6;
-        const sy2 = y - ca * ch.br * 0.6;
+        const sx1 = x - uy * ch.br * 0.6;
+        const sy1 = y + ux * ch.br * 0.6;
+        const sx2 = x + uy * ch.br * 0.6;
+        const sy2 = y - ux * ch.br * 0.6;
         const sp = additivePaint();
         sp.setColor(col(P.labHot, 0.2 * bright));
         sp.setStrokeWidth(0.8);
@@ -1360,6 +1407,26 @@ function drawAcetic(canvas: any, layout: SceneLayout, time: number) {
   }
 }
 
+// One fixed profile for the faint interior, narrow seam at 1r and bloom
+// out to 1.6r. Positions are fractions of the outer disc (1 / 1.6 = .625).
+// Keep the animated fade out of the shader so it never needs rebuilding.
+const FILM_SHADER = Skia.Shader.MakeRadialGradient(
+  GRAD_CENTER,
+  1,
+  [
+    ownedCol(P.gluten, 0.045),
+    ownedCol(P.gluten, 0.025),
+    ownedCol(P.glutenHot, 0.11),
+    ownedCol(P.glutenHot, 0.18),
+    ownedCol(P.whiteHot, 0.48),
+    ownedCol(P.glutenHot, 0.17),
+    ownedCol(P.gluten, 0.05),
+    ownedCol(P.gluten, 0),
+  ],
+  [0, 0.32, 0.5, 0.58, 0.625, 0.67, 0.81, 1],
+  TileMode.Clamp,
+);
+
 // CO₂ bubbles: inflate + rise with gasVolume; some pairs converge & coalesce.
 function drawBubbles(canvas: any, layout: SceneLayout, st: DoughState, W: number, H: number, time: number) {
   const gas = st.gasVolume;
@@ -1372,10 +1439,26 @@ function drawBubbles(canvas: any, layout: SceneLayout, st: DoughState, W: number
     const size = baseSize * bub.sizeMul * (0.6 + 0.4 * frac);
     // converge horizontally toward a partner column near the top (coalescence)
     const conv = bub.pairDX * smooth(0.4, 1.0, frac);
-    const x = bub.x0 + Math.sin(frac * TAU * bub.wobFreq + i) * bub.wobAmp + conv;
+    const wobble = Math.sin(frac * TAU * bub.wobFreq + i);
+    const x = bub.x0 + wobble * bub.wobAmp + conv;
     const y = H - 6 - frac * rise;
     const fade = Math.sin(clamp(frac, 0, 1) * Math.PI); // in then out
     if (fade < 0.03) continue;
+    if (BUBBLE_FILM) {
+      const p = additivePaint();
+      p.setShader(FILM_SHADER);
+      p.setAlphaf(fade);
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.scale(size * 1.6, size * 1.6);
+      canvas.drawCircle(0, 0, 1, p);
+      canvas.restore();
+      // Slide along the tangent to the upper-left rim with the existing sway.
+      const shift = wobble * 0.14;
+      dot(canvas, x - size * (0.55 + shift), y - size * (0.55 - shift),
+        Math.max(1.2, size * 0.18), P.whiteHot, 0.6 * fade);
+      continue;
+    }
     // faint interior fill so the bubble reads as a luminous gas cell, not a hoop
     glowOrb(canvas, x, y, size, P.gluten, P.gluten, 0.1 * fade, 0.05 * fade);
     ring(canvas, x, y, size, 1.5, P.glutenHot, 0.6 * fade, size * 0.28);
@@ -1521,7 +1604,7 @@ function nowMs(): number {
 
 interface SceneDrawState {
   st: DoughState;
-  layout: SceneLayout;
+  layout: SceneLayout | { scope: Scope };
   W: number;
   H: number;
   dim: number;
@@ -1531,7 +1614,7 @@ interface SceneDrawState {
 interface SlowPicCache {
   pic: SkPicture | null;
   st: DoughState | null;
-  layout: SceneLayout | null;
+  layout: SceneDrawState['layout'] | null;
   W: number;
   H: number;
   dim: number;
@@ -1557,9 +1640,10 @@ function recordScenePicture(sd: SceneDrawState, timeSec: number, cache: SlowPicC
     cache.flagsV !== flagsV;
   if (!cache.pic || depsChanged || frame % slowEvery === 0) {
     const { st, layout, W, H, dim } = sd;
-    cache.pic = createPicture((canvas) =>
-      drawSlowOrganisms(canvas, st, layout, W, H, timeSec, dim),
-    );
+    cache.pic = createPicture((canvas) => {
+      if ('scope' in layout) drawScopeSlow(canvas, layout.scope, st, timeSec);
+      else drawSlowOrganisms(canvas, st, layout, W, H, timeSec, dim);
+    });
     cache.st = sd.st;
     cache.layout = sd.layout;
     cache.W = sd.W;
@@ -1571,7 +1655,8 @@ function recordScenePicture(sd: SceneDrawState, timeSec: number, cache: SlowPicC
   const { st, layout, W, H, dim } = sd;
   return createPicture((canvas) => {
     canvas.drawPicture(slowPic);
-    drawFastOrganisms(canvas, st, layout, W, H, timeSec, dim);
+    if ('scope' in layout) drawScopeFast(canvas, layout.scope, st, timeSec, dim);
+    else drawFastOrganisms(canvas, st, layout, W, H, timeSec, dim);
   });
 }
 
@@ -1596,6 +1681,7 @@ interface Props {
   fraction?: number;
   inputs?: BakerInputs;
   folds?: FoldEvent[];
+  bake?: ScopeBake;
   /**
    * When true (default), the scene draws frosted-glass panels behind every UI
    * card registered via glassStage — used by the fullscreen timer background.
@@ -1604,11 +1690,20 @@ interface Props {
   glassEnabled?: boolean;
 }
 
+const NO_FOLDS: FoldEvent[] = [];
+
+function sceneProgress(mode: Props['mode'], fraction: number, scope: boolean, demo: number | null) {
+  const live = scope ? scopeProgress(fraction) : clamp(fraction, 0, 1);
+  const raw = demo ?? (mode === 'bulk' ? live : mode === 'autolyse' ? 0.06 : 0);
+  return Math.round(raw * 200) / 200;
+}
+
 export function SkiaFermentationScene({
   mode,
   fraction = 0,
   inputs = DEFAULT_INPUTS,
-  folds = [],
+  folds,
+  bake = DEFAULT_BAKE,
   glassEnabled = true,
 }: Props) {
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
@@ -1632,23 +1727,39 @@ export function SkiaFermentationScene({
   // The HUD's "sim" chip overrides progress (and un-dims idle) so late-bulk
   // performance can be exercised in seconds instead of hours into a bake.
   const demo = flags.demoProgress;
-  const rawProgress =
-    demo ?? (mode === 'bulk' ? clamp(fraction, 0, 1) : mode === 'autolyse' ? 0.06 : 0.0);
-  const progress = Math.round(rawProgress * 200) / 200;
+  // The HUD uses model steps. Quantize live scope in plan space instead,
+  // so input changes and half-percent boundaries are the only triggers.
+  const liveScope = flags.scope && mode === 'bulk' && demo === null;
+  const modelStep = liveScope ? 0 : sceneProgress(mode, fraction, flags.scope, demo);
+  const recipe = liveScope ? bake : DEFAULT_BAKE;
+  // Include a just-recorded observation even if rounding the clock down.
+  const planStep = liveScope ? Math.max(Math.round(fraction * 200) / 200,
+    recipe.foldsAt[recipe.foldsAt.length - 1] ?? 0,
+    recipe.riseMarks[recipe.riseMarks.length - 1]?.at ?? 0) : scopePlan(modelStep);
   const dim = demo !== null ? 1.0 : mode === 'idle' ? 0.28 : 1.0;
 
   // State is computed once on the JS thread — it does NOT depend on the clock.
-  const st = useMemo(
-    () => computeDoughState(progress, inputs, folds),
-    [progress, inputs, folds],
-  );
+  // A fresh default array would invalidate the scope layout on every
+  // timer render between half-percent steps. Preserve the old scene's cache.
+  const events = folds ?? (flags.scope ? NO_FOLDS : []);
+  const { st, mood } = useMemo(() => flags.scope ? scopeDough(planStep, recipe)
+    : { st: computeDoughState(modelStep, inputs, events), mood: null },
+    [flags.scope, planStep, recipe, modelStep, inputs, events]);
+  const progress = mood ? st.fermentation : modelStep;
 
   const { w: W, h: H } = size;
 
   // Per-organism CONSTANTS (positions, seeds, poses, gluten topology, protease
   // attack targets) — computed ONCE per state/size, NOT per frame. This is the
   // main performance lever: the hot per-frame path only layers motion on top.
-  const layout = useMemo(() => buildLayout(st, W, H), [st, W, H]);
+  // Keep the same seeds across progress steps. Only the combined foam
+  // paths change with the dough state, outside both picture recorders.
+  const real = flags.real;
+  const field = useMemo(() => flags.scope ? buildScope(W, H, real ? {
+    sizeSpread: true, bacteria: true, rodMotion: true, walls: true,
+  } : undefined, recipe.seed) : null, [flags.scope, real, W, H, recipe.seed]);
+  const layout = useMemo(() => field && mood ? { scope: layoutScope(field, st, mood) } : buildLayout(st, W, H),
+    [field, st, mood, W, H]);
 
   // Both renderer paths share one animation clock design (JS thread,
   // requestAnimationFrame, 60fps gate with a FRAME_MS−1 epsilon — the old
@@ -1696,6 +1807,10 @@ export function SkiaFermentationScene({
   // Both renderer paths honour it: the react path by setting timeSec once,
   // the direct path by recording a single still frame and then idling.
   const reducedMotion = useReducedMotion();
+  // The direct still has no next tick to pick up a scope or sim change.
+  // Keep these dependencies stable while the live clock is running.
+  const stillLayout = reducedMotion ? layout : null;
+  const stillState = reducedMotion ? st : null;
 
   // ── 'direct' path: record + hand to the native view, no React per frame ──
   useEffect(() => {
@@ -1756,7 +1871,7 @@ export function SkiaFermentationScene({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [direct, glassEnabled, reducedMotion]);
+  }, [direct, glassEnabled, reducedMotion, stillLayout, stillState]);
 
   // ── 'react' path: the build #22 pipeline, verbatim ──
   const [timeSec, setTimeSec] = useState(0);

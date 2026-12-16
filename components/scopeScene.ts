@@ -8,6 +8,9 @@ import {
 import { estimatedRise } from '../lib/bulkCoach';
 import { computeDoughState, DEFAULT_INPUTS, type DoughState } from '../model/doughState';
 import { partition, inflate, colonies } from './scopeFoam';
+import { CROWD, GLOW, crowdMasks, drawMask, foamMasks, tendScopeBake } from './scopeBake';
+
+export { setScopeBake, scopeBakeStatus } from './scopeBake';
 
 const { sin, cos, sqrt, abs, min, max, floor } = Math;
 const rad = Math.PI / 180;
@@ -536,6 +539,9 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
   clock.phase = t < clock.time ? t * f.rate : clock.phase + (t - clock.time) * f.rate;
   clock.time = t;
   const wave = clock.phase + 0.31 * noise(s.walk, 725 + t * 0.43);
+  // With the `bake` flag, cached coverage masks stand in for the fibre
+  // fills and the wall strokes: same transform, shader, alpha and blend.
+  const baked = foamMasks(f);
   c.drawPath(f.film, ink(o, o.film, f.filmAlpha));
   if (f.tint) c.drawPath(f.film, ink(o, o.bran, f.tint));
   for (let i = 0; i < f.groups.length; i++) {
@@ -544,7 +550,10 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     const phase = wave - g.delay + 0.23 * sway;
     breathe(g, f.amplitude, sin(phase), sin(0.53 * phase + i + sway));
     stretch(c, g);
-    c.drawPath(g.fibres, ink(o, o.fibre, f.fibreAlpha));
+    // An empty list means that layer is not cached: draw its path.
+    const fibres = baked?.fibres[i];
+    if (fibres) drawMask(c, fibres, ink(o, fibres.shader, f.fibreAlpha));
+    else if (!baked?.fibres.length) c.drawPath(g.fibres, ink(o, o.fibre, f.fibreAlpha));
     c.restore();
   }
   if (f.bran) c.drawPath(f.bran, ink(o, o.bran, 0.93, true)); // (art choice)
@@ -555,15 +564,25 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     const g = f.groups[i], shimmer = g.motion[3] * f.gloss;
     stretch(c, g);
     c.drawPath(g.cells, ink(o, o.gas, 1, true));
+    const wall = baked?.wall[i], glow = baked?.glow[i], edge = baked?.rim[i];
+    if (wall) drawMask(c, wall, ink(o, wall.shader, s.settings.walls ? 0.076 : 0.046));
+    if (glow) drawMask(c, glow, ink(o, glow.shader, GLOW * shimmer));
+    if (edge) drawMask(c, edge, ink(o, edge.shader, shimmer));
     pen.setStyle(PaintStyle.Stroke);
-    pen.setStrokeWidth(f.wallWidth);
-    c.drawPath(g.cells, ink(o, o.fringe, s.settings.walls ? 0.076 : 0.046));
-    pen.setStrokeWidth(6);
-    c.drawPath(g.cells, ink(o, o.fringe, 0.10 * shimmer));
-    pen.setStrokeWidth(2.7);
-    c.drawPath(g.cells, ink(o, o.fringe, 0.32 * shimmer));
-    pen.setStrokeWidth(f.rimWidth);
-    c.drawPath(g.cells, ink(o, o.rim, shimmer));
+    if (!baked?.wall.length) {
+      pen.setStrokeWidth(f.wallWidth);
+      c.drawPath(g.cells, ink(o, o.fringe, s.settings.walls ? 0.076 : 0.046));
+    }
+    if (!baked?.glow.length) {
+      pen.setStrokeWidth(6);
+      c.drawPath(g.cells, ink(o, o.fringe, 0.10 * shimmer));
+      pen.setStrokeWidth(2.7);
+      c.drawPath(g.cells, ink(o, o.fringe, 0.32 * shimmer));
+    }
+    if (!baked?.rim.length) {
+      pen.setStrokeWidth(f.rimWidth);
+      c.drawPath(g.cells, ink(o, o.rim, shimmer));
+    }
     pen.setStyle(PaintStyle.Fill);
     // Slide just the tapered reflections along the lit shoulder's tangent.
     const slide = (g.motion[3] - 0.905) * 16;
@@ -666,8 +685,11 @@ function drawCrowd(c: SkCanvas, s: Scope, t: number) {
   const o = s.optics, pen = o.paint;
   t *= s.motion;
   const drift = s.settings.rodMotion ? 0.13 : 0.72;
-  pen.setStyle(PaintStyle.Stroke);
-  pen.setStrokeCap(StrokeCap.Round);
+  const cached = crowdMasks(s.crowd), baked = cached?.length ? cached : null;
+  if (!baked) {
+    pen.setStyle(PaintStyle.Stroke);
+    pen.setStrokeCap(StrokeCap.Round);
+  }
   for (let i = 0; i < s.crowd.length; i++) {
     const a = s.population[i] * s.warmth * (s.settings.bacteria ? 0.77 : 1);
     if (a <= 0) continue;
@@ -675,6 +697,17 @@ function drawCrowd(c: SkCanvas, s: Scope, t: number) {
     c.save();
     c.translate(drift * Math.tanh(noise(s.walk, t * 0.91 + 31 * i)),
       drift * Math.tanh(noise(s.walk, t * 0.71 + 59 * i)));
+    if (baked) {
+      // One mask holds both strokes of a plane at their original shares.
+      const m = baked[i];
+      // A warm, sour dough can push the combined alpha past 1. Plus
+      // blending adds, so a second pass carries the remainder.
+      const gain = a * (i < 2 ? CROWD[i][0] + CROWD[i][1] : 0.38);
+      if (m) drawMask(c, m, ink(o, m.shader, gain));
+      if (m && gain > 1) drawMask(c, m, ink(o, m.shader, gain - 1));
+      c.restore();
+      continue;
+    }
     // Broad scattered light in the distance, a narrower edge and
     // a brighter core at mid-depth. Five strokes at full population.
     if (i < 2) {
@@ -730,6 +763,7 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
 }
 
 export function drawScopeSlow(c: SkCanvas, s: Scope, st: DoughState, t: number) {
+  tendScopeBake(s);
   stage(c, s, t);
   drawFoam(c, s, t);
   drawCrowd(c, s, t);

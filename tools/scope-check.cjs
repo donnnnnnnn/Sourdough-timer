@@ -338,7 +338,7 @@ async function run() {
     return path;
   } };
   const deps = {
-    'react-native': { Platform: { OS: 'android' } },
+    'react-native': { Platform: { OS: 'android' }, PixelRatio: { get: () => 1 } },
     '@shopify/react-native-skia': {
       ...C, createPicture, vec: (x, y) => [x, y],
       Skia: {
@@ -350,6 +350,7 @@ async function run() {
   const flags = load('components/perfFlags.ts', deps);
   const dough = load('model/doughState.ts', deps);
   deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
+  deps['./scopeBake'] = load('components/scopeBake.ts', deps);
   deps['../model/doughState'] = dough;
   deps['../lib/bulkCoach'] = load('lib/bulkCoach.ts', deps);
   const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch, drawFoam, stage };');
@@ -358,6 +359,7 @@ async function run() {
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms, sceneProgress };');
   assert.equal(flags.getPerfFlags().scope, false);
   assert.equal(flags.getPerfFlags().real, false);
+  assert.equal(flags.getPerfFlags().bake, false);
   const beautiful = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
   const realistic = { sizeSpread: true, bacteria: true, rodMotion: true, walls: true };
   const mixed = { ...beautiful, sizeSpread: true, bacteria: true };

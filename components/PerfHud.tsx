@@ -32,6 +32,7 @@ import {
   subscribePerfFlags,
   type PerfFlags,
 } from './perfFlags';
+import { scopeBakeStatus } from './scopeBake';
 
 // Hermes exposes cumulative GC stats on some builds; read defensively.
 function readGcCount(): number | null {
@@ -238,6 +239,12 @@ export function PerfHud() {
             value={flags.real ? 'on' : 'off'}
             accent={flags.real}
             onPress={() => setPerfFlags({ real: !flags.real })}
+          />
+          <Chip
+            label="bake"
+            value={flags.bake ? (flags.scope ? scopeBakeStatus() : 'on') : 'off'}
+            accent={flags.bake}
+            onPress={() => setPerfFlags({ bake: !flags.bake })}
           />
           <Chip
             label="sim"

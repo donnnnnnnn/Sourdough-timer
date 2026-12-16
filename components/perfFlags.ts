@@ -74,6 +74,16 @@
  *   grain        Give existing amber specks depth as the cell rocks.
  *   scope        Replace both organism layers with a magnified darkfield view.
  *   real         Enable all four realism options within scope.
+ *   bake         Within scope: draw the gluten fibres, the background
+ *                bacteria and the wide wall strokes from coverage masks
+ *                cached per layout (components/scopeBake.ts) instead of
+ *                re-rasterising ~45 large paths on the CPU every frame.
+ *                About 5× less Skia CPU per frame in the CanvasKit probe.
+ *                Not pixel-identical (thin fibres soften by up to half a
+ *                device pixel; mean change ~1/255), and the cached-image
+ *                path is not yet verified on a device, so it defaults off.
+ *                The chip shows the cache state: waiting → baking → on, or
+ *                failed (it then draws vectors as before).
  *   demoProgress null = live timer drives the scene. A number (0..1) forces
  *                the scene to that bulk progress so late-bulk performance can
  *                be tested in seconds without running a real 5-hour bulk.
@@ -102,6 +112,7 @@ export interface PerfFlags {
   grain: boolean;
   scope: boolean;
   real: boolean;
+  bake: boolean;
   demoProgress: number | null;
   hud: boolean;
 }
@@ -131,6 +142,7 @@ const DEFAULTS: PerfFlags = {
   grain: false,
   scope: false,
   real: false,
+  bake: false,
   demoProgress: null,
   hud: false,
 };

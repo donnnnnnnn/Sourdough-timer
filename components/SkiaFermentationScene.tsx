@@ -68,7 +68,7 @@
  * mainstream RN Skia path. Full history in docs/SKIA-HANDOFF.md.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { View, type ViewStyle } from 'react-native';
+import { PixelRatio, View, type ViewStyle } from 'react-native';
 import React from 'react';
 import {
   Canvas,
@@ -101,7 +101,7 @@ import {
 } from './perfFlags';
 import { useReducedMotion } from './ui/useReducedMotion';
 import {
-  buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, scopePlan,
+  buildScope, layoutScope, drawScopeFast, drawScopeSlow, scopeProgress, scopePlan, setScopeBake,
   scopeDough, DEFAULT_BAKE, type ScopeBake, type Scope,
 } from './scopeScene';
 
@@ -256,6 +256,8 @@ function syncPerfMirrors() {
   GRAIN_DEPTH = f.grain;
   A_FLOOR = f.cull ? 0.012 : 0.002;
   ORB_FLOOR = f.cull ? 0.008 : 0;
+  // Mask resolution follows the view's backing pixels. Zero frees the masks.
+  setScopeBake(f.scope && f.bake ? PixelRatio.get() * f.resScale : 0);
 }
 
 // ── Why blurred STROKES are the expensive draws (build #26) ─────────────────

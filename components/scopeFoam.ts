@@ -399,7 +399,7 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
   // Planned 70–85% opens the tight crumb. Let damage soften the light
   // and fibres before it can tear a seam (115% plan is only t ≈ 0.63).
   const ripe = smooth((t - 0.38) / 0.11);
-  const tired = smooth((t - 0.56) / 0.22) * smooth(damage / 0.19);
+  const tired = smooth((t - 0.56) / 0.14) * smooth(damage / 0.11);
   const spent = smooth((age - 0.71) / 0.29);
   const fatigue = 0.79 * tired + 0.21 * spent;
   const contours = lattice.map(({ x, y, radii, room, lag, angle, mate }, i) => {
@@ -412,8 +412,8 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     const tunnel = isTunnel(i);
     const axis = (i === 5 ? 129 : i === 12 ? 38 : 14) * PI / 180;
     const early = tunnel
-      ? (i === 12 ? 0.84 : 1) * (0.69 * smooth(t / 0.16) + 0.31 * smooth(t / 0.39))
-      : 0.10 * smooth(t / 0.15) + pressure * 0.12;
+      ? (i === 12 ? 0.82 : 1) * (0.77 * smooth(t / 0.14) + 0.23 * smooth(t / 0.39))
+      : 0.087 * smooth(t / 0.15) + pressure * 0.105;
     const peak = pressure * (0.965 + 0.035 * spread);
     // Two islands slump first, left of the central mother and below
     // her on the right. Spread the loss across the field by 160%.
@@ -426,7 +426,7 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       const slump = loss * 0.42 * sin(theta) ** 2;
       const irregular = (1 - ripe + spent) * (0.5 + 0.5 * sin(3 * theta + 7 * i));
       const taper = tunnel ? (1 - ripe) * smooth(t / 0.16) * sin(theta - axis) ** 2
-        * (0.56 + 0.14 * cos(theta - axis)) : 0;
+        * (0.58 + 0.19 * cos(theta - axis)) : 0;
       const r = (base + (radii[k] - base) * scale * room[k]) * (1 - slump - 0.13 * irregular - taper);
       p[2 * k] = x + r * cos(angle + k * turn);
       p[2 * k + 1] = y + r * sin(angle + k * turn);
@@ -449,7 +449,9 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     for (const i of group.indices) {
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
       const tear = (age - start) / 0.06;
-      const pull = smooth(tear * 2), open = smooth(tear * 2 - 1);
+      // Stretch the first shared wall to a filament before it breaks.
+      const tension = start === seams[0][2] ? 0.92 * smooth((t - 0.56) / 0.075) : 0;
+      const pull = tension + (1 - tension) * smooth(tear * 2), open = smooth(tear * 2 - 1);
       if (pull > 0) {
         const other = lattice[mate];
         const nx = cos(angle), ny = sin(angle);

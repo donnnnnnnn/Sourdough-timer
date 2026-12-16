@@ -781,3 +781,11 @@ judging GLASS legibility over a busy background, not a pixel-match.
 | `claude/animation-enrichment` | merged into active | Richer organism visuals |
 | `claude/skia-fix` | merged into main | The worklet crash fix |
 | `claude/skia-ui-thread` | parked | UI-thread worklet variant (crashes on current deps) |
+
+### Scope review 6A
+
+Earlier fibre buckling and local shrinkage accompany a roughly 10% loss of
+rim light at 115%. The first pair pulls toward its shared bisector before
+opening. At 25–70% the three long axes span 2–3 neighbouring cell widths.
+All changes reuse the existing layout paths and draw passes. Review 6 stills
+use 390 × 844 in docs/animation-ideas/scope/review-6.

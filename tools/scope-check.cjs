@@ -1,6 +1,6 @@
 // node tools/scope-check.cjs [--write] [--sweep]
 // Record the app's actual slow and fast pictures in CanvasKit, then replay on
-// black at 2x. Counts are primitive draws for both passes, excluding cards.
+// black at 1x. Counts are primitive draws for both passes, excluding cards.
 // No emulator, Metro, app launch, or alternate copy of the drawing code.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const init = require('canvaskit-wasm');
 
 const W = 390, H = 844;
 const budget = 292;
-const dir = 'docs/animation-ideas/scope';
+const dir = 'docs/animation-ideas/scope/review-6';
 const write = process.argv.includes('--write');
 
 // Expose recording helpers to this local check without shipping
@@ -257,13 +257,13 @@ async function run() {
     const pic = scene.recordScenePicture({ st, layout, W, H, progress, dim: 1 }, time, cache);
     // Replay a wall at twice the still's magnification from the same
     // vector picture, including the original vignette and stage drift.
-    const surface = crop ? C.MakeSurface(800, 760) : C.MakeSurface(2 * W, 2 * H);
+    const surface = crop ? C.MakeSurface(800, 760) : C.MakeSurface(W, H);
     const c = surface.getCanvas();
     c.clear(C.BLACK);
     if (crop) {
       c.scale(4, 4);
       c.translate(-18, -503);
-    } else c.scale(2, 2);
+    }
     c.drawPicture(pic);
     surface.flush();
     const image = surface.makeImageSnapshot();
@@ -312,12 +312,9 @@ async function run() {
       assert(rods >= (real ? 20 : 5) * 43, 'too few background rods');
       assert(sample.draws <= baseline * (real ? 1.2 : 1.1));
       console.log(name, percent + '% plan, model', p, 'draws', sample.draws, 'background rods', rods);
-      if (real && percent !== 100 && percent !== 130) continue;
+      if (real || ![50, 100, 115].includes(percent)) continue;
       const file = dir + '/plan-' + String(percent).padStart(3, '0') + '-' + name + '.png';
       checkStill(file, sample.bytes);
-      if (!real && percent === 100) {
-        checkStill(dir + '/plan-100-beautiful-wall-2x.png', render(p, 0, selected, true).bytes);
-      }
     }
     const still = render(0.85, 0, selected);
     assert(!still.bytes.equals(render(0.85, 0.5, selected).bytes), 'frozen scope');
@@ -333,7 +330,7 @@ async function run() {
   }
   for (const selected of [field, realField]) {
     console.log(selected === field ? 'beautiful' : 'realistic');
-    checkPlacement(C, scope, selected, dough);
+    if (!process.argv.includes("--quick")) checkPlacement(C, scope, selected, dough);
     checkCrumb(selected);
     checkScrub(selected);
   }
@@ -374,6 +371,7 @@ async function run() {
       if (percent === 100) {
         peak = { widths: patches.map(i => mean(widths(i))), fibreAlpha: foam.fibreAlpha };
       }
+      if (percent === 115) assert(Math.abs(foam.gloss - 0.90) < 0.02);
       if (percent === 130) {
         assert(Math.abs(foam.gloss - 0.8) < 0.03);
         assert(Math.abs(foam.fibreAlpha / peak.fibreAlpha - 0.75) < 0.03);

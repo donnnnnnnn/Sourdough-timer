@@ -54,7 +54,7 @@ export type ScopeBake = {
 };
 export const DEFAULT_BAKE: ScopeBake = { seed: 0, tempF: 76, foldsAt: [], riseMarks: [] }; // (art choice)
 export type ScopeMood = {
-  size: number; irregularity: number; wallWidth: number; bran: number;
+  tension: number; spacing: number; motion: number; size: number; irregularity: number; wallWidth: number; bran: number;
   strengthDelta: number; tearShift: number; merges: number; starter: number;
   phi: number; inflation: number; bacteria: number; vigour: number;
   slack: number; settle: number; alignment: number; tunnelShrink: number;
@@ -100,7 +100,7 @@ export function scopeDough(fraction: number, bake: ScopeBake): { st: DoughState;
   function growth(optimum: number) {
     // 7 °C width and limits (art choice)
     const g = (t: number) => Math.exp(-(((t - optimum) / 7) ** 2));
-    return max(0.6, min(1.6, g(temp) / g(reference)));
+    return max(0.45, min(1.9, g(temp) / g(reference)));
   }
   // The timer already adjusted the plan. These visual responses never
   // enter computeDoughState or the rise correction (TODO verify against references).
@@ -110,25 +110,38 @@ export function scopeDough(fraction: number, bake: ScopeBake): { st: DoughState;
   const bran = clamp(wholeGrain);
   // Match flourStrengthFromProtein in the app, centred exactly at bread flour.
   const strength = clamp((proteinPct - 9) / 4.4);
-  const strengthDelta = strength - (12.7 - 9) / 4.4;
-  const wet = clamp((h - 0.60) / 0.25) - 0.60;
-  // Normalize the 0.82–1.20 ramp at 75% to preserve review 6.
-  const size = (1 + 0.38 * wet / 1.048) * (1 - 0.22 * bran) * (1 - 3 * (salt - 0.02));
-  const starter = 1 + (max(0.6, min(1.6, sqrt(inoculation / 0.2))) - 1) *
+  // Signed, neutral at bread flour. Normalise each side independently
+  // so the short strong-flour range has the full response (art choice).
+  const strengthDelta = max(-1, min(1, (proteinPct - 12.7) / (proteinPct < 12.7 ? 3.7 : 1.8)));
+  const wet = max(-1, min(1, (h - 0.75) / 0.15));
+  const salty = max(-1, min(1, (salt - 0.02) / 0.01));
+  const starter = 1 + max(-0.5, min(0.8, (inoculation - 0.2) / (inoculation < 0.2 ? 0.3 : 0.25))) *
     (1 - fade((fraction - 0.4) / 0.4));
-  const activity = max(0.4, min(1.3, (0.04 - salt) / 0.02));
-  // Translate only seam thresholds through the two slopes around 120%.
-  // Advancing a weak seam can take it into the shallower segment (art choice).
-  const onsetShift = 0.15 * strengthDelta - 0.06 * bran;
+  const activity = 1 - 0.52 * salty;
+  const heat = max(-1, min(1, (bake.tempF - 76) / 12));
+  // Let delayed tears catch up by collapse so every seed still
+  // completes its last merge (art choice).
+  const onsetShift = 0.15 * strengthDelta * (1 - (strengthDelta > 0 ? fade((progress - 0.7) / 0.3) : 0)) - 0.06 * bran;
+  const tension = max(-1, min(1, 0.68 * salty + 0.76 * strengthDelta));
+  // Expand spacing together with wet pockets. Their local contours
+  // still fit inside the preflighted envelope (art choice).
   const mood: ScopeMood = {
-    size, bran, strengthDelta, starter, wallWidth: 1 - 0.36 * wet,
-    irregularity: 0.16 * wet - 0.10 * strengthDelta,
+    spacing: 1 + 0.40 * max(0, wet),
+    size: max(0.5, min(1.65, (1 + wet * (wet < 0 ? 0.24 : 0.40)) * (1 - 0.275 * bran) * (1 - 0.13 * salty))),
+    bran, strengthDelta, starter,
+    wallWidth: max(0.46, min(1.85, 1 - 0.52 * wet + 0.22 * salty)),
+    irregularity: max(-0.85, min(0.6, 0.46 * wet - 0.37 * strengthDelta - 0.13 * salty)),
     tearShift: progress - scopeProgress(fraction + shift - onsetShift),
     merges: strength <= 0.60 ? 6 : strength < 0.78 ? 5 : 4,
     phi, inflation: phi / gasFraction(0.65), // reference rise (art choice)
-    bacteria: growth(32) * activity * starter * (1 + 0.3 * bran), vigour: growth(27) * activity, // Gänzle et al. 1998 (TODO verify against references)
-    slack: max(0.85, min(1.2, 1 + 0.02 * (temp - reference))) * max(0.85, min(1.2, 1 + 0.6 * (h - 0.75))), // (art choice)
-    settle, alignment: clamp(comb / 4) + 12 * (salt - 0.02), tunnelShrink: 0.7 ** early, // (art choice)
+    bacteria: max(0.45, min(1.9, growth(32) * activity * starter * (1 + 0.3 * bran))),
+    vigour: max(0.45, min(1.9, growth(27) * activity)), // Gänzle et al. 1998 (TODO verify against references)
+    // Keep the jitter rate constant through the starter fade so the
+    // noise phase cannot jump with elapsed time (art choice).
+    motion: max(0.45, min(1.9, (1 + 0.76 * heat) * activity)),
+    slack: max(0.45, min(1.55, 1 + 0.48 * heat + 0.46 * wet - 0.25 * salty)),
+    settle, tension, alignment: max(-1, min(1.4, clamp(comb / 4) + tension)),
+    tunnelShrink: 0.7 ** early,
   };
   return { st, mood };
 }
@@ -428,10 +441,13 @@ export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState
   const lattice = variant?.lattice ?? field.lattice;
   const crowd = variant?.crowd ?? field.crowd;
   // Seed density already lives in the colony paths (art choice).
-  const limit = (x: number) => max(0.5, min(1.8, x));
-  const warmth = limit(field.bacteria * mood.bacteria) / field.bacteria;
+  const limit = (x: number) => max(0.45, min(1.9, x));
+  const warmth = limit(limit(field.bacteria * mood.bacteria) / field.bacteria);
   const vigour = limit(field.vigour * mood.vigour * mood.starter);
-  const yeastCount = (3.45 + 4 * st.microbeActivity + 4 * st.fermentation) * mood.starter;
+  const yeastCount = min(field.yeast.length, (3.45 + 4 * st.microbeActivity + 4 * st.fermentation) * mood.starter);
+  // Keep cool yeast legible when the violet colonies dim (art choice).
+  const light = max(vigour, min(1, 1.4 - warmth) * mood.starter);
+  const rodCount = min(1, warmth + 0.12); // (art choice)
   // Blend the late and warm cohorts as whole paths (art choice).
   const population = new Float32Array([
     0.48 + 0.52 * max(st.microbeActivity, st.acidity),
@@ -440,6 +456,8 @@ export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState
     clamp((warmth - 1) / 0.6) * max(st.acidity, st.microbeActivity, mood.starter - 1),
   ]);
   return { ...field, lattice, crowd, vigour, yeastCount, population, warmth,
+    light: min(1.9, light), rodCount, motion: mood.motion, spacing: mood.spacing,
+    aspectX: field.aspectX / mood.spacing, aspectY: field.aspectY / mood.spacing,
     combineStarch: st.fermentation >= 0.90 && st.fermentation < 0.99, // (art choice)
     foam: inflate(lattice, st, field.settings, mood) };
 }
@@ -465,9 +483,9 @@ function driftY(s: Scope, t: number) {
 
 // Enter the specimen's local coordinates. The caller restores the canvas.
 // Blend two fixed optical profiles as the focal plane sweeps over 11 s.
-function place(c: SkCanvas, s: Scope, pose: Float32Array, t: number, id: number, jitter: number, damping = 1) {
+function place(c: SkCanvas, s: Scope, pose: Float32Array, t: number, id: number, jitter: number, damping = 1, speed = 1) {
   const z = pose[5], clock = t * (1 + 0.19 * z);
-  const n = id * 41 + t * 6.5;
+  const n = id * 41 + t * speed * 6.5;
   const x = pose[0] + damping * (0.14 * (driftX(s, clock) - driftX(s, t)) + jitter * noise(s.walk, n));
   const y = pose[1] + damping * (0.14 * (driftY(s, clock) - driftY(s, t)) + jitter * noise(s.walk, n + 13));
   c.save();
@@ -485,6 +503,7 @@ function stage(c: SkCanvas, s: Scope, t: number) {
   const breath = 0.005 * noise(s.walk, 725 + t * 0.47);
   c.translate(195 + driftX(s, t), 422 + driftY(s, t));
   c.scale(s.flipX * (1 + breath), s.flipY * (1 - breath * 0.7));
+  if (s.spacing !== 1) c.scale(s.spacing, s.spacing);
   c.translate(-195, -422);
 }
 
@@ -518,6 +537,7 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
   clock.time = t;
   const wave = clock.phase + 0.31 * noise(s.walk, 725 + t * 0.43);
   c.drawPath(f.film, ink(o, o.film, f.filmAlpha));
+  if (f.tint) c.drawPath(f.film, ink(o, o.bran, f.tint));
   for (let i = 0; i < f.groups.length; i++) {
     const g = f.groups[i];
     const sway = noise(s.walk, 83 * i + 47 + t * 0.39);
@@ -601,10 +621,10 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const spent = (1 - fade((st.sugarAvail - 0.15) * 4)) * (1 - m);
   for (let i = 0; i < s.yeast.length; i++) {
     // Brightness and plumpness share the starter and dial response (art choice).
-    const a = fade(s.yeastCount - i) * min(1, (0.82 + 0.18 * m) * s.vigour);
+    const a = fade(s.yeastCount - i) * min(1, (0.82 + 0.18 * m) * s.light);
     if (a < 0.01) continue;
     const cell = s.yeast[i], b = cell.pose;
-    const soft = place(c, s, b, t, 40 + i, 0.52), detail = a * (1 - soft);
+    const soft = place(c, s, b, t, 40 + i, 0.52, 1, s.motion), detail = a * (1 - soft);
     const radius = b[2] * (0.86 + 0.14 * m * min(1.12, s.vigour) - 0.14 * spent + 0.012 * noise(s.walk, 27 * i + t * 0.64));
     c.scale(radius / 100, radius / 100 * b[3]);
     wall(c, o, a, soft);
@@ -644,6 +664,7 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
 // paths together. Nested strokes feather each chain without a blur.
 function drawCrowd(c: SkCanvas, s: Scope, t: number) {
   const o = s.optics, pen = o.paint;
+  t *= s.motion;
   const drift = s.settings.rodMotion ? 0.13 : 0.72;
   pen.setStyle(PaintStyle.Stroke);
   pen.setStrokeCap(StrokeCap.Round);
@@ -673,24 +694,25 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
   // Audit row 11. Keep only a damped jiggle in the non-motile option.
   const damping = s.settings.rodMotion ? 0.14 : 1;
   const late = lateActivity(st);
+  const motion = t * s.motion;
   const density = 1 + st.microbeActivity * 5 + st.acidity * 6 + late * (3 + 6 * slowdown(st));
   const brightness = min(1, 0.75 * s.warmth) * (0.42 + 0.58 * max(st.microbeActivity, st.acidity));
   for (let i = 0; i < s.rods.length; i++) {
     if ((i % 3 === 0) !== fast) continue;
-    const a = brightness * fade(density - i);
+    const a = brightness * fade(density * s.rodCount - i);
     if (a < 0.01) continue;
-    const chain = s.rods[i], soft = place(c, s, chain.pose, t, 70 + i, 0.85, damping);
+    const chain = s.rods[i], soft = place(c, s, chain.pose, t, 70 + i, 0.85, damping, s.motion);
     const n = 13 * i;
-    if (fast && !s.settings.rodMotion) c.translate(3.5 * noise(s.walk, n + t * 1.5), noise(s.walk, n + 21 + t * 3.7));
+    if (fast && !s.settings.rodMotion) c.translate(3.5 * noise(s.walk, n + motion * 1.5), noise(s.walk, n + 21 + motion * 3.7));
     const width = 3.46 + 0.47 * cos(i);
     // Share the common bend between the ends of a long chain. Pivoting
     // at the first pole threw the last one into the contracting wall.
-    const bend = chain.radii.length > 2 ? 5 * rad * noise(s.walk, n + t * 0.76) : 0;
+    const bend = chain.radii.length > 2 ? 5 * rad * noise(s.walk, n + motion * 0.76) : 0;
     c.translate(-chain.halfLength, -chain.halfLength * bend * damping);
     let last = 0;
     for (let j = 0; j < chain.radii.length; j++) {
       const r = chain.radii[j];
-      const angle = damping * (5 * noise(s.walk, n + j * 0.35 + t * 0.76) + 2.5 * noise(s.walk, n + j * 7 + t * 4));
+      const angle = damping * (5 * noise(s.walk, n + j * 0.35 + motion * 0.76) + 2.5 * noise(s.walk, n + j * 7 + motion * 4));
       c.rotate(angle - last, 0, 0);
       last = angle;
       c.translate(r * 1.06, 0);

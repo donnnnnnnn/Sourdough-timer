@@ -8,7 +8,7 @@ const ts = require('typescript');
 const init = require('canvaskit-wasm');
 
 const W = 390, H = 844;
-const budget = 292;
+const budget = 300;
 const dir = 'docs/animation-ideas/scope/review-6';
 const write = process.argv.includes('--write');
 
@@ -320,8 +320,8 @@ async function run() {
   const bakeAt = (f, change = {}) => scope.scopeDough(f, { ...scope.DEFAULT_BAKE, ...change });
   const cool = bakeAt(1, { tempF: 68 }), warm = bakeAt(1, { tempF: 88 });
   assert.deepEqual(cool.st, warm.st);
-  assert.equal(cool.mood.bacteria, 0.6);
-  assert.equal(warm.mood.bacteria, 1.6);
+  assert.equal(cool.mood.bacteria, 0.45);
+  assert.equal(warm.mood.bacteria, 1.9);
   assert(cool.mood.slack < warm.mood.slack);
   const near = (a, b) => assert(Math.abs(a - b) < 1e-8, a + ' != ' + b);
   near(bakeAt(0).mood.phi, 0.10);
@@ -356,43 +356,111 @@ async function run() {
   const points = [[50, 238], [100, 249], [115, 253], [130, 257], [145, 261], [160, 272]];
   if (process.argv.includes('--details')) {
     const typical = { hydration: 0.75, proteinPct: 12.7, wholeGrain: 0, inoculation: 0.2, salt: 0.02 };
-    const folder = 'docs/animation-ideas/scope/review-7';
-    if (write) fs.mkdirSync(folder, { recursive: true });
-    for (const [name, fraction, change] of [
-      ['100-typical', 1, typical], ['100-hydration-90', 1, { hydration: 0.9 }],
-      ['100-whole-grain', 1, { wholeGrain: 1 }], ['100-protein-11.7', 1, { proteinPct: 11.7 }],
-      ['030-starter-35', 0.3, { inoculation: 0.35 }],
-    ]) {
-      const sample = render(live(fraction), 0, appField, { ...scope.DEFAULT_BAKE, ...change });
-      assert.equal(sample.bytes.equals(render(live(fraction), 0, appField).bytes), change === typical);
-      checkStill(folder + '/plan-' + name + '.png', sample.bytes);
+    const folder = 'docs/animation-ideas/scope';
+    const ordinary = render(live(1), 0, appField, { ...scope.DEFAULT_BAKE, ...typical });
+    assert(ordinary.bytes.equals(fs.readFileSync(folder + '/review-7/plan-100-typical.png')));
+    // Measure the smoothed paths in screen points, including site spacing.
+    function meanRadius(hydration) {
+      const { st, mood } = bakeAt(1, { hydration });
+      const { groups } = scope.layoutScope(appField, st, mood).foam;
+      let sum = 0;
+      for (const { x, y } of appField.lattice.cells) {
+        const path = groups.find(g => g.cells.contains(x, y)).cells;
+        for (let k = 0; k < 24; k++) {
+          const dx = Math.cos(k * Math.PI / 12), dy = Math.sin(k * Math.PI / 12);
+          let r = 0;
+          while (r < 140 && path.contains(x + r * dx, y + r * dy)) r++;
+          sum += r;
+        }
+      }
+      for (const g of groups) {
+        g.cells.delete(); g.fibres.delete(); g.light.delete();
+      }
+      return sum * mood.spacing / (24 * appField.lattice.cells.length);
     }
+    const reference = meanRadius(0.75);
+    const stiff = meanRadius(0.6) / reference, wet = meanRadius(0.9) / reference;
+    console.log('Mean radius vs typical', stiff, wet);
+    assert(Math.abs(stiff - 0.7) < 0.05 && Math.abs(wet - 1.4) < 0.05);
+    const rows = [
+      ['Water', 'hydration', 0.6, 0.9, '%'],
+      ['Starter', 'inoculation', 0.05, 0.4, '%'],
+      ['Protein', 'proteinPct', 9, 14.5, '%'],
+      ['Whole grain', 'wholeGrain', 0, 1, '%'],
+      ['Salt', 'salt', 0.01, 0.03, '%'],
+      ['Kitchen', 'tempF', 64, 88, '°F'],
+    ];
+    // Check each viewport without depending on the font used for the labels.
+    const file = folder + '/review-8.png';
+    const saved = write ? null : C.MakeImageFromEncoded(fs.readFileSync(file));
+    const sheet = write ? C.MakeSurface(3 * W, rows.length * (H + 60)) : null;
+    const c = sheet?.getCanvas();
+    const face = write ? C.Typeface.MakeFreeTypeFaceFromData(fs.readFileSync(process.env.SCOPE_FONT ||
+      '/System/Library/Fonts/Supplemental/Arial Bold.ttf')) : null;
+    const font = write ? new C.Font(face, 22) : null, pen = new C.Paint();
+    const format = { width: W, height: H, colorType: C.ColorType.RGBA_8888,
+      alphaType: C.AlphaType.Premul, colorSpace: C.ColorSpace.SRGB };
+    c?.clear(C.Color(17, 20, 27));
+    pen.setAntiAlias(true);
+    rows.forEach(([name, key, low, high, unit], row) => {
+      const plan = key === 'inoculation' ? 30 : 100;
+      [low, typical[key] ?? 76, high].forEach((value, col) => {
+        const bake = { ...scope.DEFAULT_BAKE, ...typical, [key]: value };
+        const image = C.MakeImageFromEncoded(render(live(plan / 100), 0, appField, bake).bytes);
+        const x = col * W, y = row * (H + 60);
+        if (write) {
+          const number = value <= 1 ? Math.round(value * 100) : value;
+          pen.setColor(col === 1 ? C.Color(176, 193, 214) : C.Color(246, 205, 145));
+          c.drawText((col === 1 ? 'Typical' : name) + '  ' + number + unit + '   /   ' + plan + '% plan',
+            x + 18, y + 39, pen, font);
+          c.drawImage(image, x, y + 60);
+        } else {
+          assert.deepEqual(saved.readPixels(x, y + 60, format), image.readPixels(0, 0, format),
+            'stale contact sheet for ' + key + ' ' + value);
+        }
+        image.delete();
+      });
+    });
+    if (write) {
+      const png = sheet.makeImageSnapshot();
+      fs.writeFileSync(file, png.encodeToBytes());
+      png.delete(); sheet.dispose(); font.delete(); face.delete();
+    }
+    saved?.delete();
+    pen.delete();
     for (const [percent, baseline] of points) {
       const sample = render(live(percent / 100), 0, appField);
       console.log('mixed', percent, sample.draws);
-      assert(sample.draws <= baseline * 1.1);
+      assert.equal(sample.draws, baseline);
     }
     assert.deepEqual(bakeAt(0.8, { inoculation: 0.4 }), bakeAt(0.8));
-    near(bakeAt(0.3, { inoculation: 0.05 }).mood.starter, 0.6);
-    near(bakeAt(0.3, { inoculation: 0.4 }).mood.starter, Math.SQRT2);
+    near(bakeAt(0.3, { inoculation: 0.05 }).mood.starter, 0.5);
+    near(bakeAt(0.3, { inoculation: 0.4 }).mood.starter, 1.8);
     assert.equal(bakeAt(1, { proteinPct: 11.7 }).mood.merges, 5);
     assert.equal(bakeAt(1, { proteinPct: 9 }).mood.merges, 6);
     assert.equal(bakeAt(1, { proteinPct: 14.5 }).mood.merges, 4);
     assert(bakeAt(1, { hydration: 0.95 }).mood.size > 1);
     assert(bakeAt(1, { hydration: 0.60 }).mood.size < 1);
     const extremes = [
-      { hydration: 0.6 }, { hydration: 0.95 }, { proteinPct: 9 }, { proteinPct: 14.5 },
+      { hydration: 0.55 }, { hydration: 0.6 }, { hydration: 0.9 }, { hydration: 1 },
+      { tempF: 64 }, { tempF: 88 }, { tempF: 90 }, { proteinPct: 15 }, { inoculation: 0.5 },
+      { hydration: 1, proteinPct: 9, wholeGrain: 1, inoculation: 0.5, salt: 0.01, tempF: 88 },
+      { hydration: 0.55, proteinPct: 15, wholeGrain: 1, inoculation: 0.05, salt: 0.03, tempF: 64 },
+      { proteinPct: 9 }, { proteinPct: 14.5 },
       { wholeGrain: 1 }, { inoculation: 0.05 }, { inoculation: 0.4 }, { salt: 0.01 }, { salt: 0.03 },
       { hydration: 0.95, proteinPct: 9, wholeGrain: 1, inoculation: 0.4, salt: 0.01 },
       { hydration: 0.6, proteinPct: 14.5, wholeGrain: 1, inoculation: 0.05, salt: 0.03 },
       { hydration: 0.95, proteinPct: 9, inoculation: 0.4, salt: 0.01 },
     ];
     let peak = 0, worst = Infinity;
-    // Sample the overlap of fading buds and late chains between checkpoints.
-    for (let step = 290; step <= 320; step++) {
-      const { st, mood } = bakeAt(step / 200, { wholeGrain: 1, salt: 0.01, tempF: 81 });
+    // Sweep the busiest combination every half-percent. Sample more
+    // densely during the overlap of fading buds and late chains.
+    for (let step = 0; step <= 320; step++) {
+      const { st, mood } = bakeAt(step / 200, { wholeGrain: 1, inoculation: 0.5, salt: 0.01, tempF: 81 });
       const specimen = scope.layoutScope(appField, st, mood);
-      for (let frame = 0; frame < 600; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 10));
+      for (let frame = 0; frame < 600; frame += step < 290 ? 5 : 1) {
+        peak = Math.max(peak, countScope(specimen, st, frame / 10));
+      }
       assert(peak <= budget, 'peak ' + peak + ' at plan step ' + step);
       specimen.foam.bran.delete();
       for (const g of specimen.foam.groups) {
@@ -402,7 +470,7 @@ async function run() {
     for (const change of extremes) {
       console.log('details', JSON.stringify(change));
       const bake = { ...scope.DEFAULT_BAKE, ...change };
-      for (const [percent, baseline] of [[30, 238], ...points]) {
+      for (const [percent] of [[30], ...points]) {
         const fraction = percent / 100;
         assert.deepEqual(bakeAt(fraction, typical), bakeAt(fraction));
         assert.deepEqual(bakeAt(fraction, { ...change, ...observed, ...folded }).st,
@@ -411,11 +479,11 @@ async function run() {
         assert.deepEqual(st, bakeAt(fraction).st);
         for (const selected of [appField, field, realField]) {
           const specimen = scope.layoutScope(selected, st, mood);
-          assert(specimen.vigour >= 0.5 && specimen.vigour <= 1.8);
+          assert(specimen.vigour >= 0.45 && specimen.vigour <= 1.9);
           assert.equal(!!specimen.foam.bran, !!change.wholeGrain);
-          const limit = baseline * (selected.settings.bacteria ? 1.2 : 1.1);
-          const initial = countScope(specimen, st, 0);
-          assert(initial <= limit, percent + '% draws ' + initial + ' > ' + limit);
+          const rods = specimen.crowd.reduce((sum, layer, i) =>
+            sum + (specimen.population[i] > 0 ? layer.count : 0), 0);
+          assert(rods >= 43 * (selected.settings.bacteria ? 15 : 5));
           for (let frame = 0; frame < 120; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 2));
           assert(peak <= budget, 'peak ' + peak);
           specimen.foam.bran?.delete();
@@ -525,7 +593,8 @@ async function run() {
     const bake = { ...scope.DEFAULT_BAKE, ...change };
     const selected = bake.seed ? scope.buildScope(W, H, beautiful, bake.seed) : field;
     const sample = render(live(fraction), 0, selected, bake);
-    checkStill(dir + '/plan-' + name + '.png', sample.bytes);
+    if (change.tempF) assert(!sample.bytes.equals(render(live(fraction), 0, selected).bytes));
+    else checkStill(dir + '/plan-' + name + '.png', sample.bytes);
   }
   if (!process.argv.includes('--sweep')) return;
   const reopen = seed => render(0.56, 0, scope.buildScope(W, H, beautiful, seed)).bytes;

@@ -277,13 +277,19 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
   thick: boolean, mood: ScopeMood, bran: SkPathBuilder | null) {
   // Flake shape, scatter and fibre count are (art choice). Keep the same
   // subset of walls as the bake advances. Split bundles around each shard.
-  const strands = Math.round(7 + 3.5 * mood.strengthDelta);
+  const strands = Math.round(7 + 3 * mood.strengthDelta + 1.5 * mood.tension);
+  // Let strong bundles bow between sites before the gas pulls them
+  // taut. Otherwise the early matrix exposes straight polygons (art choice).
+  const taut = max(0, mood.tension) * (0.32 + 0.68 * smooth(pressure));
+  const thickness = 1 + 0.85 * taut;
+  const fray = max(0, -mood.strengthDelta);
+  const splay = max(0.24, min(1.35, 1 - 0.86 * (taut + min(0, mood.tension))));
   for (const wall of walls) {
     const [x, y, nx, ny, lo, hi, i] = wall;
     const width = (thick ? 13 : 5) + 12 * (1 - pressure) + 5 * fatigue;
-    const flake = bran && hi - lo > 32 && (i * 0.618034) % 1 < 0.68 * mood.bran;
+    const flake = bran && hi - lo > 32 && (i * 0.618034) % 1 < 0.84 * mood.bran;
     const mid = (lo + hi) / 2;
-    const length = 11 + 5 * sin(i * 23);
+    const length = 13 + 6 * sin(i * 23);
     if (flake) {
       const u = x - ny * mid, v = y + nx * mid;
       bran.moveTo(u + ny * length, v - nx * length);
@@ -295,11 +301,11 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
     for (let j = 0; j < strands; j++) {
       const phase = i * 78.3 + j * 37.17 + 0.27 * sin(j * 13 + i * 5);
       const off = width * ((2 * j - strands + 1) / (strands - 1) + 0.29 * sin(phase * 7));
-      const start = lo - 14 + 22 * sin(phase * 7);
-      const end = hi + 14 + 22 * cos(phase * 11);
-      const a = off * 1.36 + (11 + 10 * fatigue) * sin(phase * 3);
-      const b = off * 1.22 + (9 + 12 * fatigue) * cos(phase * 2);
-      const bow = off * 0.8 + 16 * sin(i * 13) - (10 + 32 * fatigue) * cos(phase * 3);
+      const start = lo + fray * (mid - lo) * 0.44 - 14 + 22 * sin(phase * 7);
+      const end = hi - fray * (hi - mid) * 0.44 + 14 + 22 * cos(phase * 11);
+      const a = off * 1.36 + splay * (11 + 10 * fatigue) * sin(phase * 3);
+      const b = off * 1.22 + splay * (9 + 12 * fatigue) * cos(phase * 2);
+      const bow = off * 0.8 + splay * 16 * sin(i * 13) - splay * (10 + 32 * fatigue) * cos(phase * 3);
       const center = (lo + hi) * 0.5 + 16 * sin(phase * 4);
       if (flake) {
         const gap = length * 0.65 + 3 * sin(phase);
@@ -313,7 +319,7 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
       }
       strand(path, x - ny * start + nx * a, y + nx * start + ny * a,
         x - ny * center + nx * bow, y + nx * center + ny * bow,
-        x - ny * end + nx * b, y + nx * end + ny * b, 0.72 + 1.58 * sin(phase * 8) ** 4,
+        x - ny * end + nx * b, y + nx * end + ny * b, thickness * (0.72 + 1.58 * sin(phase * 8) ** 4),
         fatigue * min(46, (end - start) * 0.48) * sin(phase * 9));
     }
   }
@@ -501,6 +507,9 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
   const tired = smooth((t - 0.56) / 0.14) * smooth(damage / 0.11);
   const spent = smooth((age - 0.71) / 0.29);
   const fatigue = 0.79 * tired + 0.21 * spent;
+  // Spacing already enlarges the early pockets. Reserve extra local
+  // expansion for the opening crumb so the tunnel waists survive (art choice).
+  const size = min(1, mood.size) + max(0, mood.size - 1) * ripe;
   const contours = lattice.map(({ x, y, radii, room, lag, angle, mate }, i) => {
     const p = new Float32Array(N * 2);
     const spread = sin(i * 47.3);
@@ -517,9 +526,18 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     const peak = pressure * (0.965 + 0.035 * spread);
     // Two islands slump first, left of the central mother and below
     // her on the right. Spread the loss across the field by 160%.
-    const loss = mate < 0 ? (dense ? 0.30 : 0.025) * tired * (1 - spent)
+    // Delay the local slump for strong flour, but keep the final
+    // collapse independent of strength (art choice).
+    const hold = 1 - max(0, mood.strengthDelta) * (1 - tired);
+    const loss = mate < 0 ? (dense ? 0.30 : 0.025) * tired * hold * (1 - spent)
       + spent * (0.54 + 0.21 * sin(i * 9.3)) : 0;
     const scale = (early + (peak - early) * ripe) * (1 - t * lag) * (1 - loss);
+    // Round towards the inscribed circle or scallop the shoulders.
+    // Keep the early tunnel axes and late collapse legible (art choice).
+    const shape = ripe * (1 - spent);
+    const round = max(0, -mood.irregularity) * shape;
+    const radius = round ? radii.reduce((a, b) => min(a, b)) : 0;
+    const sag = max(0, -mood.strengthDelta) * tired * (1 - spent);
     for (let k = 0; k < N; k++) {
       const theta = angle + k * turn;
       const slump = loss * 0.42 * sin(theta) ** 2;
@@ -531,7 +549,10 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       // Wetter walls undulate more, stronger flour evens the lobes (art choice).
       const envelope = 15 + (radii[k] - 15) * room[k] * (tunnel ? 1 : 1 - 0.38 * lag);
       const ripple = sin(3 * theta + 7 * i) - 0.6 * spread;
-      const r = min(envelope, nominal * mood.size * (1 + mood.irregularity * ripple));
+      const lobe = max(0.48, min(1.8, 1 + max(0, mood.irregularity) * ripple * shape
+        - sag * (0.23 - 0.25 * sin(theta))));
+      const roundedRadius = nominal + round * (min(nominal, radius) - nominal);
+      const r = min(envelope, roundedRadius * size * lobe);
       p[2 * k] = x + r * cos(angle + k * turn);
       p[2 * k + 1] = y + r * sin(angle + k * turn);
     }
@@ -557,7 +578,7 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     // Temperature slack and fold alignment modulate the existing
     // S bends and bundle spread (art choice).
     const comb = mood.alignment + 0.35 * mood.settle;
-    const loose = max(0, fatigue + 0.31 + (mood.slack - 1) - 0.31 * comb);
+    const loose = max(0, min(1.7, fatigue + 0.31 + (mood.slack - 1) - 0.31 * comb - 0.24 * mood.tension)); // (art choice)
     weave(fibres, group.walls, pressure * ripe + 0.28 * comb, loose, settings.walls, mood, bran);
     for (const i of group.indices) {
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
@@ -635,16 +656,19 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       cells: cells.detach(), light: light.detach(), fibres: fibres.detach(),
     };
   });
+  // All wave and optical response limits below are (art choice).
   // Visual timing only. The same pressure that inflates the contours
   // drives the wave, easing back as the last walls give way.
-  const amplitude = min(0.054, mood.slack * (0.007 + 0.047 * pressure * (0.68 + 0.32 * ripe) *
+  // Once stretch reaches the clearance limit, carry extra slack in
+  // the wave rate and reflected light instead (art choice).
+  const amplitude = min(0.054, min(mood.slack, 1.4) * (0.007 + 0.047 * pressure * (0.68 + 0.32 * ripe) *
     (0.9 + 0.1 * st.glutenStrength)) * (1 - 0.32 * fatigue));
-  const rate = 1.24 - 0.29 * fatigue;
-  const gloss = (0.77 + 0.23 * ripe) * (1 - 0.27 * fatigue);
+  const rate = max(0.91, min(1.55, 1.24 - 0.29 * fatigue + 0.5 * (mood.slack - 1)));
+  const gloss = (0.77 + 0.23 * ripe) * (1 - 0.27 * fatigue) * (1 + 0.32 * (mood.spacing - 1) * (1 - fatigue));
   const filmAlpha = min(1, 1 - (settings.walls ? 0.04 : 0.24) * ripe + 0.14 * fatigue);
   const fibreAlpha = (0.50 + st.glutenStrength * 0.12) * (1 - 0.24 * fatigue) * (1 + 0.32 * mood.alignment + 0.14 * mood.settle);
   // Stroke widths and brightness response (art choice).
   return { film: field.film, groups, pressure, amplitude, rate, gloss, filmAlpha,
-    bran: bran?.detach(), wallWidth: (settings.walls ? 15 : 12) * mood.wallWidth,
-    rimWidth: 1.18 * mood.wallWidth, fibreAlpha: fibreAlpha * (1 + 0.24 * mood.strengthDelta) };
+    bran: bran?.detach(), tint: 0.055 * mood.bran, wallWidth: (settings.walls ? 15 : 12) * mood.wallWidth,
+    rimWidth: 1.18 * mood.wallWidth, fibreAlpha: max(0.13, min(1, fibreAlpha * (1 + 0.53 * mood.strengthDelta))) };
 }

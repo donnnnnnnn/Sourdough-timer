@@ -321,9 +321,9 @@ The [five stills](animation-ideas/scope/review-7) use seed zero at 390 × 844.
   1/32 in that window. Other stages retain the original two passes.
   All geometry and shaders are built outside the frame loop.
 
-Run `node tools/scope-check.cjs --details` to compare the five stills,
-check timing with marks and folds, and sweep nine individual extremes
-plus three combinations. Add `--write` to refresh only review 7.
+At commit `9303b8e`, `--details` compared the five stills, checked timing
+with marks and folds, and swept nine individual extremes plus three
+combinations. Review 8 replaces those comparisons with the contact sheet.
 The sweep checks mixed clearance at peak and full collapse, paths
 forward and backward, all three draw modes and the late overlap at
 half-percent intervals. Review 7 measured a 1 pt minimum gap and 290
@@ -335,6 +335,49 @@ Use `--wet-seeds` for the tighter combination of 95% water, 9% protein,
 40% starter and 1% salt at 81 °F. It checks all 50 mixed fields at
 49% and 100% model progress, including the two extra weak-flour seams.
 All 50 passed with a minimum measured gap of 0.25 pt.
+
+### [Scope review 8](animation-ideas/scope/claude-review-8.md)
+
+The [phone comparison](animation-ideas/scope/review-8.png) shows the
+mixed **scope** setting with **real** off. Read across each row with
+typical dough in the middle. Starter is shown at 30% of plan, all other
+rows at 100%. The timer, rise correction, folds and model inputs are
+unchanged. Claude connects the five optional fields to the store at merge.
+These visual responses are art choices pending reference verification.
+
+- At peak, the mean pocket radius across 28 sites is 0.697× typical
+  at 60% water and 1.376× at 90%. Wet dough increases site spacing
+  around the field centre. Inverse scaling keeps foreground yeast,
+  starch and rods at their original size. Some peripheral sites move
+  out of view. Each pocket stays inside its reserved space. Rounder
+  contours, thicker rims and less movement distinguish stiff dough.
+- Flour strength and salt control the number, length, alignment and
+  brightness of fibres in each existing patch path. Weak walls sag at
+  115%. Strong flour delays tears by up to 15% of plan, then catches
+  up by collapse. Whole grain adds larger flakes and a warm film tint.
+  The flakes and tint cost two slow draws total when present.
+- Starter scales the early yeast and colony response from 0.5× to
+  1.8×, limited to the nine available yeast sites. It fades out from
+  40% to 80% of plan. Temperature biases the two Gaussian responses
+  separately. Cool dough keeps gold yeast visible as violet rods dim.
+  Salt and temperature change jitter speed without increasing travel.
+  Motion and microbial multipliers are bounded at 0.45–1.9×.
+- The same paths, gradients and split passes handle all settings.
+  Wet layouts add a scale transform per pass. The frame loop uses
+  scalar arithmetic for motion and density. At 50/100/130/160% the
+  typical time-zero counts remain **238/249/257/272**. Compare fps,
+  worst ms, late/s, hitch/s and JS work at equal pane rates, both
+  stationary and scrolling. CanvasKit does not measure phone pacing.
+
+Run `node tools/scope-check.cjs --details` to compare the 18 viewports
+and review 7 peak, measure radii, and sweep individual and combined
+extremes. The busiest recipe is sampled every half-percent of plan.
+Add `--write` to refresh only the contact sheet. Set `SCOPE_FONT` to a
+bold TTF outside macOS. Use `--seeds` for all three modes and
+`--wet-seeds` for the wet, weak-flour combination. The extreme sweep
+measured **1 pt** minimum clearance and **291** peak draws against
+a 300-draw ceiling. The 50-seed checks measured minima of **1 pt**
+for typical dough and **1.25 pt** for wet, weak dough.
 
 ### How it draws
 
@@ -399,8 +442,9 @@ All 50 passed with a minimum measured gap of 0.25 pt.
 ### CanvasKit check
 
 Run `node tools/scope-check.cjs --sweep` from the repository root.
-It replays both recorded layers on black, compares nine 390 × 844 stills
-and counts primitive draws. Use `--write` to regenerate those PNGs.
+It replays both recorded layers on black, compares seven 390 × 844 stills,
+checks that temperature changes the field and counts primitive draws.
+Use `--write` to regenerate those seven PNGs.
 The table below records the previous review 5 stills at 2× with no folds.
 Totals at time zero include both full passes and exclude the wrapper
 and glass panes. The baseline is `60760cc` at identical model steps.

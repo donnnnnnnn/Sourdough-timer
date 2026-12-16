@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourdough microscope preview</title>
+<meta name="claude:search" content="A side-by-side before and after preview of the Sourdough Timer app's darkfield microscope scene, drawn in the browser with the app's own code. Scrub through bulk fermentation, switch beautiful or realistic details, roll a new bake, and change kitchen temperature, folds and dough details such as hydration, starter and whole grain.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0908;--panel:#16110e;--ink:#f3e7d6;--dim:#a8988a;--amber:#f0b95a;--line:#2a211b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+html,body{height:100%}
+body{overflow:hidden}
+main{--aside:min(380px,34vw);--ph:min(calc(100vh - 84px),calc((100vw - var(--aside) - 88px) / 2 * 844 / 390));display:grid;grid-template-columns:minmax(0,1fr) var(--aside);gap:24px;height:100vh;padding:14px 16px 10px}
+.pair{display:flex;gap:16px;align-items:center;justify-content:center;min-height:0}
+figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+figcaption{font-size:13px;color:var(--dim);text-align:center;line-height:1.3}
+figcaption b{font:500 18px/1.1 Fraunces,Georgia,serif;color:var(--ink);margin-right:6px}
+.phone{position:relative;height:var(--ph);aspect-ratio:390/844;border-radius:calc(var(--ph) * .042);overflow:hidden;background:#000;box-shadow:0 0 0 6px #1d1714,0 20px 50px #000}
+aside{height:100%;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 40px 4px;scrollbar-width:thin;scrollbar-color:#3a2e25 transparent}
+/* Tall, narrow screens (a phone held upright): phones on top, controls scroll underneath. */
+@media (max-aspect-ratio:1/1){
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);--ph:min(48vh,calc((100vw - 56px) / 2 * 844 / 390));gap:12px}
+}
+.status{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--dim);font-size:14px}
+h2.sub{font:500 22px/1.15 Fraunces,Georgia,serif;margin:28px 0 4px;padding-top:18px;border-top:1px solid var(--line)}
+.val{font-variant-numeric:tabular-nums;color:var(--amber);font-weight:600}
+canvas{width:100%;height:100%;display:block}
+aside{width:100%}
+h1{font:500 30px/1.05 Fraunces,Georgia,serif;margin:4px 0 8px}
+p{color:var(--dim);margin:0 0 20px;font-size:15px}
+.label{font-size:13px;color:var(--dim);margin:20px 0 8px}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+button{font:600 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--amber);color:#1b1206;border-color:var(--amber)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--amber);height:36px}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+#pct{font:500 28px Fraunces,Georgia,serif;color:var(--amber);font-variant-numeric:tabular-nums}
+#perf{font-size:13px;color:var(--dim);margin-top:20px;font-variant-numeric:tabular-nums}
+.note{font-size:13px;margin-top:8px}
+.stage{font-size:15px;color:var(--ink);margin:-4px 0 10px}
+#realinfo{margin:12px 0 0}
+#realinfo dt{font-size:14px;font-weight:600;color:var(--ink);margin-top:12px}
+#realinfo dd{margin:2px 0 0;font-size:13px;line-height:1.45;color:#6f6257}
+#realinfo dd b{font-weight:600}
+#realinfo dd.on{color:var(--ink)}
+#realinfo dd.on b{color:var(--amber)}
+#glossary{margin-top:28px;padding-top:8px;border-top:1px solid var(--line)}
+#glossary h2{font:500 24px/1.15 Fraunces,Georgia,serif;margin:16px 0 6px}
+#glossary>p{max-width:68ch}
+.cards{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.card canvas{width:100%;aspect-ratio:1;height:auto;background:#000}
+.card .body{padding:14px 16px 18px}
+.card h3{font:500 22px/1.15 Fraunces,Georgia,serif;margin:0}
+.card .sci{font-size:13px;color:var(--dim);font-style:italic;margin:2px 0 10px}
+.card .k{font-size:13px;color:var(--amber);margin:10px 0 2px}
+.card .v{font-size:15px;color:var(--ink);margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{font-size:13px;padding:3px 10px;border-radius:12px;background:#241b15;color:var(--ink)}
+.flag{display:inline-block;font-size:13px;color:#1b1206;background:var(--amber);border-radius:10px;padding:1px 8px;margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+  <div class="pair">
+    <figure><div class="phone"><canvas id="cb" aria-label="Before: review 8"></canvas><div class="status" id="sb">Loading the Skia engine (about 8 MB)…</div></div>
+      <figcaption><b>Before</b>review 8</figcaption></figure>
+    <figure><div class="phone"><canvas id="ca" aria-label="After: review 9, the final scene"></canvas><div class="status" id="sa">Loading…</div></div>
+      <figcaption><b>After</b>review 9, final</figcaption></figure>
+  </div>
+  <aside>
+    <h1>Before and after</h1>
+    <p>The app's real drawing code, both versions running side by side. The bulk slider and realism switches move both phones. Controls scroll on their own, so the phones stay in view.</p>
+    <div class="label row"><span>Bulk time, % of the baker's plan</span><span id="pct">100%</span></div>
+    <input id="prog" type="range" min="0" max="160" step="1" value="100" aria-label="Bulk time as a percentage of the planned time">
+    <div id="stage" class="stage">Properly fermented</div>
+    <div class="seg" id="stages">
+      <button data-v="10">Start</button><button data-v="50">Under 50%</button><button data-v="100">Ready 100%</button><button data-v="130">Over 130%</button><button data-v="160">160%</button>
+    </div>
+    <div class="label">Motion</div>
+    <div class="seg"><button id="play" aria-pressed="true">Playing</button></div>
+    <div class="label">Beautiful or realistic</div>
+    <div class="seg" id="real">
+      <button data-k="sizeSpread" aria-pressed="true">Bubble sizes</button>
+      <button data-k="bacteria" aria-pressed="true">Bacteria count</button>
+      <button data-k="rodMotion" aria-pressed="false">Bacteria motion</button>
+      <button data-k="walls" aria-pressed="false">Wall thickness</button>
+    </div>
+    <div class="seg" style="margin-top:8px"><button id="mymix" aria-pressed="true">Your app mix</button><button id="allbeau" aria-pressed="false">All beautiful</button><button id="allreal" aria-pressed="false">All realistic</button></div>
+    <p class="note">A lit button means realistic. "Your app mix" is what the app now ships with.</p>
+    <dl id="realinfo"></dl>
+
+    <h2 class="sub">This bake</h2>
+    <p class="note">These move both phones. Try strong flour or 3% salt to see the review 9 fix: strands now stay in the walls. They change the dough's character, never how ripe it looks: the timer already accounts for them.</p>
+    <div class="label row"><span>Every bake looks different</span><span class="val" id="seedv">Bake #1</span></div>
+    <div class="seg"><button id="reseed">New bake</button></div>
+    <div class="label row"><span>Kitchen temperature</span><span class="val" id="tempv">76°F</span></div>
+    <input id="temp" type="range" min="64" max="90" step="1" value="76" aria-label="Kitchen temperature in Fahrenheit">
+    <div class="label">Stretch-and-folds so far</div>
+    <div class="seg" id="folds"><button data-v="0" aria-pressed="true">None</button><button data-v="2" aria-pressed="false">Two</button><button data-v="4" aria-pressed="false">Four</button></div>
+    <div class="label row"><span>Hydration</span><span class="val" id="hydv">75%</span></div>
+    <input id="hyd" type="range" min="55" max="100" step="1" value="75" aria-label="Hydration percent">
+    <div class="label row"><span>Starter</span><span class="val" id="inov">20%</span></div>
+    <input id="ino" type="range" min="5" max="50" step="1" value="20" aria-label="Starter percent">
+    <div class="label row"><span>Flour protein</span><span class="val" id="prov">12.7%</span></div>
+    <input id="pro" type="range" min="90" max="150" step="1" value="127" aria-label="Flour protein, tenths of a percent">
+    <div class="label row"><span>Whole grain</span><span class="val" id="wgv">0%</span></div>
+    <input id="wg" type="range" min="0" max="100" step="5" value="0" aria-label="Whole grain percent">
+    <div class="label row"><span>Salt</span><span class="val" id="saltv">2.0%</span></div>
+    <input id="salt" type="range" min="10" max="30" step="1" value="20" aria-label="Salt, tenths of a percent">
+    <div class="seg" style="margin-top:12px"><button id="typical">Reset to typical</button></div>
+
+    <div id="perf">—</div>
+    <p class="note">Browser smoothness doesn't predict the phone: the phone check still decides that. Glass panels and buttons aren't drawn here.</p>
+    <p class="note"><a href="#glossary" style="color:var(--amber)">What am I looking at? See the glossary below.</a></p>
+  <section id="glossary">
+  <h2>What you're looking at</h2>
+  <p>Each card shows one element of the After scene on its own, animated by the same code and following the controls above. Elements that only appear later in the bake stay dark until you move the slider forward.</p>
+  <div class="cards" id="cards"></div>
+</section>
+  </aside>
+</main>
+
+<script src="canvaskit.js"></script>
+<script>
+{
+  const W = 390, H = 844;
+  const MIX = { sizeSpread: true, bacteria: true, rodMotion: false, walls: false };
+  const TYPICAL = { hydration: 0.75, inoculation: 0.20, proteinPct: 12.7, wholeGrain: 0, salt: 0.02 };
+  const ui = { prog: 1.0, playing: true, real: { ...MIX }, realVer: 0, seed: 0, tempF: 76, folds: 0, dough: { ...TYPICAL }, bakeVer: 0 };
+  let dirty = true;
+  const $ = id => document.getElementById(id);
+  const show = (id, m) => { const el = $(id); el.textContent = m; el.style.display = m ? 'grid' : 'none'; };
+  const prog = $('prog'), pct = $('pct'), stageEl = $('stage');
+  const bakerStage = v => v < 70 ? 'Underproofed' : v < 85 ? 'Nearly there' : v <= 110 ? 'Properly fermented' : v < 118 ? 'Ripe, shape soon' : 'Overproofed';
+  const setProg = v => { ui.prog = v / 100; prog.value = v; pct.textContent = v + '%'; stageEl.textContent = bakerStage(v); dirty = true; };
+  const REAL_INFO = [
+    { k: 'sizeSpread', name: 'Bubble sizes',
+      beau: 'Sizes follow the crumb story bakers know: tight with a few big pockets when underproofed, an even honeycomb when ready, big ragged holes and dense patches when overproofed.',
+      real: 'Also lets the bigger bubbles keep pulling ahead through the whole rise. Research shows gas gathers in the larger cells over time, so the sizes spread further apart.' },
+    { k: 'bacteria', name: 'Bacteria count',
+      beau: 'Several times more bacteria than yeast, at three depths from soft to sharp, while the yeast stay the star.',
+      real: 'Much denser. Real sourdough holds about 100 bacteria for every yeast cell, so the walls teem with them.' },
+    { k: 'rodMotion', name: 'Bacteria motion',
+      beau: 'Chains flex and drift gently, which makes the scene feel alive.',
+      real: 'Almost still. These bacteria can’t swim, and the stiff dough holds them in place, leaving only a tiny jiggle.' },
+    { k: 'walls', name: 'Wall thickness',
+      beau: 'Thin, glowing walls that show off the bubbles.',
+      real: 'Walls a third to half a bubble wide, thin only where bubbles nearly touch, as measured in real dough.' },
+  ];
+  const realInfo = $('realinfo');
+  realInfo.innerHTML = REAL_INFO.map(r => `<dt>${r.name}</dt><dd data-k="${r.k}" data-m="beau"><b>Beautiful:</b> ${r.beau}</dd><dd data-k="${r.k}" data-m="real"><b>Realistic:</b> ${r.real}</dd>`).join('');
+  const realBox = $('real');
+  const same = (a, b) => Object.keys(a).every(k => a[k] === b[k]);
+  const syncReal = () => {
+    realBox.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(ui.real[b.dataset.k])));
+    const vals = Object.values(ui.real);
+    $('allbeau').setAttribute('aria-pressed', String(vals.every(v => !v)));
+    $('allreal').setAttribute('aria-pressed', String(vals.every(v => v)));
+    $('mymix').setAttribute('aria-pressed', String(same(ui.real, MIX)));
+    realInfo.querySelectorAll('dd').forEach(d => d.classList.toggle('on', (d.dataset.m === 'real') === ui.real[d.dataset.k]));
+    ui.realVer++; dirty = true;
+  };
+  syncReal();
+  realBox.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ui.real[b.dataset.k] = !ui.real[b.dataset.k]; syncReal(); });
+  $('allbeau').addEventListener('click', () => { for (const k in ui.real) ui.real[k] = false; syncReal(); });
+  $('allreal').addEventListener('click', () => { for (const k in ui.real) ui.real[k] = true; syncReal(); });
+  $('mymix').addEventListener('click', () => { Object.assign(ui.real, MIX); syncReal(); });
+  prog.addEventListener('input', () => setProg(Number(prog.value)));
+  $('stages').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setProg(Number(b.dataset.v)); });
+  const play = $('play');
+  play.addEventListener('click', () => {
+    ui.playing = !ui.playing;
+    play.textContent = ui.playing ? 'Playing' : 'Paused';
+    play.setAttribute('aria-pressed', String(ui.playing));
+  });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) play.click();
+
+  // ---- this bake (After only) ----
+  const bakeChanged = () => { ui.bakeVer++; dirty = true; };
+  $('reseed').addEventListener('click', () => { ui.seed++; $('seedv').textContent = 'Bake #' + (ui.seed + 1); bakeChanged(); });
+  $('temp').addEventListener('input', e => { ui.tempF = Number(e.target.value); $('tempv').textContent = ui.tempF + '°F'; bakeChanged(); });
+  $('folds').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    ui.folds = Number(b.dataset.v);
+    $('folds').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    bakeChanged();
+  });
+  const DOUGH = [
+    ['hyd', 'hydration', v => v / 100, v => v + '%', d => Math.round(d * 100)],
+    ['ino', 'inoculation', v => v / 100, v => v + '%', d => Math.round(d * 100)],
+    ['pro', 'proteinPct', v => v / 10, v => (v / 10).toFixed(1) + '%', d => Math.round(d * 10)],
+    ['wg', 'wholeGrain', v => v / 100, v => v + '%', d => Math.round(d * 100)],
+    ['salt', 'salt', v => v / 1000, v => (v / 10).toFixed(1) + '%', d => Math.round(d * 1000)],
+  ];
+  for (const [id, key, toVal, fmt] of DOUGH) {
+    $(id).addEventListener('input', e => { const v = Number(e.target.value); ui.dough[key] = toVal(v); $(id + 'v').textContent = fmt(v); bakeChanged(); });
+  }
+  $('typical').addEventListener('click', () => {
+    ui.dough = { ...TYPICAL };
+    for (const [id, key, , fmt, toUi] of DOUGH) { const v = toUi(TYPICAL[key]); $(id).value = v; $(id + 'v').textContent = fmt(v); }
+    bakeChanged();
+  });
+  // Folds land at 12% steps of the plan, starting at 12% (the app's 30-min reminders on a 4h bulk).
+  const bake = () => ({
+    seed: ui.seed, tempF: ui.tempF, riseMarks: [],
+    foldsAt: Array.from({ length: ui.folds }, (_, i) => 0.12 * (i + 1)),
+    ...ui.dough,
+  });
+
+  const CARDS = [
+    { kind: 'yeast', idx: 0, win: 210, name: 'Yeast cells', sci: 'Sourdough yeasts (Kazachstania, Saccharomyces)',
+      what: 'The main fermenters. Each oval cell has a glowing wall, a dark vacuole (its storage sac), bright granules, and small ring-shaped bud scars.',
+      does: 'More cells appear and plump up as the dough wakes. The first few grow a bud that swells and pinches off. Late in bulk, as sugar runs low, they shrink a little and stop budding. Being big, they jiggle less than bacteria.',
+      drives: ['Microbe activity', 'Fermentation', 'Sugar left'] },
+    { kind: 'rods', idx: 3, win: 110, name: 'Lactic acid bacteria', sci: 'Lactobacillus and relatives',
+      what: 'The souring bacteria: tiny rods in pairs and short chains, far smaller than yeast.',
+      does: 'They can’t swim. Chains flex and rods jiggle a little, the random jostling you see under any microscope. More appear as the dough sours, and they keep multiplying late in bulk.',
+      drives: ['Microbe activity', 'Acidity'], note: 'Real sourdough holds about 100 of these for every yeast cell. Most sit at soft, out-of-focus depths in the walls; “Bacteria count” crowds them closer to the real number.' },
+    { kind: 'starchA', idx: 2, win: 240, name: 'Starch, large grains', sci: 'A-type wheat starch granules',
+      what: 'Most of flour is starch. These are lens-shaped grains bigger than a yeast cell, with bright edges and faint growth rings.',
+      does: 'They drift slowly with the dough. Early on, a few show chipped edges: damaged starch, which enzymes break down into the sugar the yeast eats.',
+      drives: ['Sugar available'] },
+    { kind: 'starchB', idx: 9, win: 90, name: 'Starch, small grains', sci: 'B-type wheat starch granules',
+      what: 'Small round starch grains scattered between the large ones.',
+      does: 'Being the lightest things in view, they jiggle the most: a random jostling you see under any real microscope.',
+      drives: ['Always present'] },
+    { kind: 'gas', cell: 18, win: 230, name: 'Gas cells', sci: 'The foam: CO₂ held in trapped air',
+      what: 'The dark, bright-rimmed rooms that tile the whole view. Mixing traps tiny air pockets in the dough; later, carbon dioxide from the microbes seeps into those same pockets. No new bubbles are made during the rise.',
+      does: 'Underproofed: small tight cells with a few oversized pockets, the “fool’s crumb” look. Ready: an open, even honeycomb with thin glossy walls. Overproofed: some cells merge into big ragged holes while others lose gas and pack denser. “Bubble sizes” shows the real trend, where big cells keep pulling ahead.',
+      drives: ['Gas volume', 'Gluten damage'], note: 'Size is artistic licence: real gas cells are roughly ten to a hundred times wider than a yeast cell, so true scale would show only a sliver of one.' },
+    { kind: 'matrix', cell: 16, win: 330, name: 'Walls (the dough matrix)', sci: 'Gluten network with starch',
+      what: 'Everything between the gas cells: a translucent, fibrous layer of stretchy gluten packed with starch grains. It runs through the whole view as one sheet. The yeast and bacteria live here, in the walls, never inside the gas.',
+      does: 'Patches of wall swell and relax in a slow breath that travels across the field, and the rims brighten as they swell. Fibres line up as the dough strengthens, then slacken and fray when it overproofs: tired, but still there.',
+      drives: ['Gluten strength', 'Gas volume'], note: 'Real walls are a third to half a cell wide; “Wall thickness” shows that.' },
+    { kind: 'merge', seam: [5, 9], win: 260, name: 'Walls tearing', sci: 'Coalescence of gas cells',
+      what: 'Late in bulk, a stretched-thin wall between two neighbours gives way, and the two cells join into one big, irregular one. Torn gluten strands curl back from the opening.',
+      does: 'This is where the few large, odd-shaped holes in an overproofed loaf come from, and why the dough loses its strength.',
+      drives: ['Gluten damage', 'Wall integrity'], flag: 'This card replays 100% → 160% of plan on its own' },
+    { kind: 'yeast', idx: 4, win: 160, name: 'Depth of focus', sci: 'The microscope itself',
+      what: 'Things sit at different depths. Only one layer is sharp; nearer and farther ones are soft with a halo. The screen edges also darken slightly, like the round view of an eyepiece.',
+      does: 'The focus slowly sweeps back and forth over about 11 seconds, as if someone were touching the fine-focus knob. Watch this cell soften and sharpen.',
+      drives: ['Ambient'] },
+  ];
+  document.getElementById('cards').innerHTML = CARDS.map((c, i) => `
+    <article class="card"><canvas id="card${i}" aria-label="${c.name}, animated"></canvas>
+      <div class="body"><h3>${c.name}</h3><div class="sci">${c.sci}</div>
+        <div class="k">What it is</div><p class="v">${c.what}</p>
+        <div class="k">What it does</div><p class="v">${c.does}</p>
+        <div class="k">Moves with</div><div class="chips">${c.drives.map(d => `<span class="chip">${d}</span>`).join('')}</div>
+        ${c.note ? `<p class="note">${c.note}</p>` : ''}
+        ${c.flag ? `<span class="flag">${c.flag}</span>` : ''}
+      </div></article>`).join('');
+
+
+  CanvasKitInit({ locateFile: f => f }).then(CK => {
+    window.CanvasKit = CK;
+    let n = 0;
+    for (const src of ['scene-before.js', 'scene.js']) {
+      const sc = document.createElement('script');
+      sc.src = src;
+      sc.onload = () => { if (++n === 2) { try { start(CK); } catch (err) { show('sa', 'Scene failed to start: ' + String(err && err.message || err)); console.error(err); } } };
+      sc.onerror = () => show('sa', 'Could not load the scene code.');
+      document.body.appendChild(sc);
+    }
+  }).catch(err => { show('sb', 'Could not start the Skia engine: ' + err.message); console.error(err); });
+
+  function start(CK) {
+    const S = window.Scene, SB = window.SceneBefore;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let software = false;
+    const makeSurf = (id) => {
+      const cv = $(id); cv.width = W * dpr; cv.height = H * dpr;
+      let surf = null;
+      try { surf = CK.MakeWebGLCanvasSurface(cv); } catch (e) { surf = null; }
+      if (!surf) { software = true; const sw = cv.cloneNode(); cv.replaceWith(sw); try { surf = CK.MakeSWCanvasSurface(sw); } catch (e) { surf = null; } }
+      return surf;
+    };
+    // ?only=after draws just the After phone; ?cards=0 skips the glossary cards.
+    const params = new URLSearchParams(location.search);
+    const onlyAfter = params.get('only') === 'after', noCards = params.get('cards') === '0';
+    const surfB = makeSurf('cb'), surfA = makeSurf('ca');
+    if (!surfB || !surfA) { show('sb', 'This browser could not create a drawing surface.'); return; }
+    show('sb', ''); show('sa', '');
+
+    // Before: review 8. After: review 9. Same API: seeded field + scopeDough mood.
+    const B = { field: null, fkey: '', key: '', st: null, layout: null, q: 0, cache: { pic: null, frame: 0 } };
+    const A = { field: null, fkey: '', key: '', st: null, mood: null, layout: null, q: 0, cache: { pic: null, frame: 0 } };
+    let t = 0, last = performance.now(), frames = 0, workB = 0, workA = 0, tick = last;
+    const perf = $('perf');
+    const resetCache = (X) => { if (X.cache.pic) X.cache.pic.ref.delete(); X.cache = { pic: null, frame: 0 }; };
+
+    function rebuild() {
+      const f = Math.round(ui.prog * 200) / 200;
+      const kb = f + ':' + ui.realVer + ':' + ui.bakeVer;
+      if (kb !== B.key) {
+        B.key = kb;
+        const bk = bake();
+        const fk = ui.realVer + ':' + bk.seed;
+        if (fk !== B.fkey) { B.field = SB.buildScope(W, H, ui.real, bk.seed); B.fkey = fk; }
+        const r = SB.scopeDough(f, bk); B.st = r.st; B.q = r.st.fermentation;
+        B.layout = { scope: SB.layoutScope(B.field, B.st, r.mood) };
+        resetCache(B);
+      }
+      const ka = f + ':' + ui.realVer + ':' + ui.bakeVer;
+      if (ka !== A.key) {
+        A.key = ka;
+        const bk = bake();
+        const fk = ui.realVer + ':' + bk.seed;
+        if (fk !== A.fkey) { A.field = S.buildScope(W, H, ui.real, bk.seed); A.fkey = fk; }
+        const r = S.scopeDough(f, bk); A.st = r.st; A.mood = r.mood; A.q = r.st.fermentation;
+        A.layout = { scope: S.layoutScope(A.field, A.st, A.mood) };
+        resetCache(A);
+      }
+    }
+
+    function paint(Sx, X, surf) {
+      const a = performance.now();
+      const prevSlow = X.cache.pic;
+      const pic = Sx.__h.recordScenePicture({ st: X.st, layout: X.layout, W, H, dim: 1, progress: X.q }, t, X.cache);
+      const c = surf.getCanvas();
+      c.clear(CK.BLACK); c.save(); c.scale(dpr, dpr); c.drawPicture(pic.ref); c.restore();
+      surf.flush(); pic.ref.delete();
+      if (prevSlow && prevSlow !== X.cache.pic) prevSlow.ref.delete();
+      return performance.now() - a;
+    }
+
+    // ---- glossary cards (After scene) ----
+    const P = S.__parts, CS = 220;
+    const cellAt = (i) => A.field.lattice.cells[i];
+    const mergeCache = new Map();
+    let mergeKey = '';
+    const mergeState = () => {
+      if (mergeKey !== A.fkey + ':' + ui.bakeVer) { mergeKey = A.fkey + ':' + ui.bakeVer; mergeCache.clear(); }
+      const f = Math.round((1 + ((t / 9) % 1) * 0.6) * 200) / 200;
+      let m = mergeCache.get(f);
+      if (!m) { const r = S.scopeDough(f, bake()); m = { st: r.st, sc: S.layoutScope(A.field, r.st, r.mood) }; mergeCache.set(f, m); }
+      return m;
+    };
+    const away = (pose) => { const p = new Float32Array(pose); p[0] = -99999; return p; };
+    const poseOf = (r) => (r && r.pose) ? r.pose : r;
+    const withPose = (r, p) => (r && r.pose) ? { ...r, pose: p } : p;
+    const cards = CARDS.map((def, i) => {
+      const el = $('card' + i);
+      el.width = CS * dpr; el.height = CS * dpr;
+      let s2 = null;
+      try { s2 = CK.MakeWebGLCanvasSurface(el); } catch (e) { s2 = null; }
+      if (!s2) { const sw = el.cloneNode(); el.replaceWith(sw); try { s2 = CK.MakeSWCanvasSurface(sw); } catch (e) { s2 = null; } }
+      return { def, surf: s2, iso: null, isoKey: '' };
+    });
+    function cardDraw(cd, c, st) {
+      const def = cd.def, sc = A.layout.scope, fld = A.field;
+      if (cd.isoKey !== A.key) {
+        cd.isoKey = A.key;
+        if (def.kind === 'yeast') cd.iso = { ...sc, yeast: sc.yeast.map((y, j) => j === def.idx ? y : { ...y, pose: away(y.pose) }) };
+        else if (def.kind === 'rods') cd.iso = { ...sc, rods: sc.rods.map((r, j) => j === def.idx ? r : withPose(r, away(poseOf(r)))) };
+        else if (def.kind === 'starchA' || def.kind === 'starchB') {
+          const j0 = def.kind === 'starchA' ? def.idx : P.lensCount + def.idx;
+          cd.iso = { ...sc, grains: sc.grains.map((g, j) => j === j0 ? g : away(g)) };
+        }
+      }
+      if (def.kind === 'yeast') { P.drawCells(c, cd.iso, st, t); return sc.yeast[def.idx].pose; }
+      if (def.kind === 'rods') { P.drawRods(c, cd.iso, st, t, false); P.drawRods(c, cd.iso, st, t, true); return poseOf(sc.rods[def.idx]); }
+      if (def.kind === 'starchA' || def.kind === 'starchB') { const j0 = def.kind === 'starchA' ? def.idx : P.lensCount + def.idx; P.drawStarch(c, cd.iso, st, t); return sc.grains[j0]; }
+      if (def.kind === 'gas') { P.drawFoam(c, sc, t); }
+      else if (def.kind === 'matrix') {
+        P.drawFoam(c, sc, t); P.drawCrowd(c, sc, t); P.drawStarch(c, sc, st, t);
+        P.drawRods(c, sc, st, t, false); P.drawRods(c, sc, st, t, true); P.drawCells(c, sc, st, t);
+      } else { const m = mergeState(); P.drawFoam(c, m.sc, t); }
+      return null;
+    }
+    function cardCenter(def) {
+      const sc = A.layout.scope;
+      if (def.kind === 'yeast') return sc.yeast[def.idx].pose;
+      if (def.kind === 'rods') return poseOf(sc.rods[def.idx]);
+      if (def.kind === 'starchA') return sc.grains[def.idx];
+      if (def.kind === 'starchB') return sc.grains[P.lensCount + def.idx];
+      if (def.seam) { const a = cellAt(def.seam[0]), b = cellAt(def.seam[1]); return [(a.x + b.x) / 2, (a.y + b.y) / 2]; }
+      return [cellAt(def.cell).x, cellAt(def.cell).y];
+    }
+    function drawCards() {
+      for (const cd of cards) {
+        if (!cd.surf) continue;
+        const z = CS / cd.def.win, ctr = cardCenter(cd.def);
+        const pic = S.createPicture(c => {
+          c.translate(CS / 2, CS / 2); c.scale(z, z); c.translate(-ctr[0], -ctr[1]);
+          cardDraw(cd, c, A.st);
+        });
+        const k = cd.surf.getCanvas();
+        k.clear(CK.BLACK); k.save(); k.scale(dpr, dpr); k.drawPicture(pic.ref); k.restore();
+        cd.surf.flush(); pic.ref.delete();
+      }
+    }
+
+    let cardTick = 0;
+    function frame(now) {
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      if (ui.playing) t += dt;
+      if (ui.playing || dirty) {
+        dirty = false;
+        rebuild();
+        if (!onlyAfter) workB += paint(SB, B, surfB);
+        workA += paint(S, A, surfA);
+        frames++;
+        if (!noCards && (cardTick++ % 3) === 0) { try { drawCards(); } catch (err) { console.error(err); } }
+      }
+      if (now - tick > 1000) {
+        perf.textContent = frames ? `${frames} fps in this browser (${software ? 'software drawing, no GPU' : 'GPU'}) · Before ${(workB / frames).toFixed(1)} ms, After ${(workA / frames).toFixed(1)} ms per frame` : 'Paused';
+        window.__perf = { fps: frames, before: workB / Math.max(1, frames), after: workA / Math.max(1, frames), software };
+        frames = 0; workB = 0; workA = 0; tick = now;
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+}
+</script>
+</body>
+</html>

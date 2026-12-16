@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { TYPICAL_DOUGH, type DoughDetails } from '@/lib/doughDetails';
 import sqliteStorage from './sqliteStorage';
 
 export type Diagnosis =
@@ -29,6 +30,8 @@ export interface PendingSession {
   doughTempF?: number;
   risePercent?: number;
   foldTimestamps?: number[];
+  /** Optional formula numbers for this bake (since v2, additive). */
+  doughDetails?: DoughDetails;
 }
 
 export interface BakeLog extends PendingSession {
@@ -70,6 +73,8 @@ interface BakeState {
   doughTempF: number;
   /** Display unit for temperatures. */
   tempUnit: 'F' | 'C';
+  /** Optional formula numbers (hydration, starter, flour, salt); typical defaults. */
+  doughDetails: DoughDetails;
   /** Latest user-marked dough rise, as % growth from start (0 = none). */
   risePercent: number;
   /** All rise observations this bulk — the corridor chart's actual line. */
@@ -96,6 +101,8 @@ interface BakeState {
   setTargetDuration: (minutes: number) => void;
   setDoughTemp: (tempF: number) => void;
   setTempUnit: (unit: 'F' | 'C') => void;
+  setDoughDetails: (patch: Partial<DoughDetails>) => void;
+  resetDoughDetails: () => void;
   setRisePercent: (pct: number) => void;
   /** Log a rise observation "now" (during an active bulk). */
   addRiseMark: (pct: number) => void;
@@ -115,6 +122,7 @@ export const useBakeStore = create<BakeState>()(
       targetDurationMinutes: 240,
       doughTempF: 76,
       tempUnit: 'F',
+      doughDetails: TYPICAL_DOUGH,
       risePercent: 0,
       riseMarks: [],
       pendingSessions: [],
@@ -170,6 +178,7 @@ export const useBakeStore = create<BakeState>()(
           doughTempF,
           risePercent,
           riseMarks,
+          doughDetails,
         } = get();
         if (!bulkStartTimestamp) return;
         const durationMs = Date.now() - bulkStartTimestamp;
@@ -183,6 +192,7 @@ export const useBakeStore = create<BakeState>()(
           doughTempF,
           risePercent,
           foldTimestamps,
+          doughDetails,
         };
         set({
           bulkStartTimestamp: null,
@@ -240,6 +250,8 @@ export const useBakeStore = create<BakeState>()(
       setTargetDuration: (minutes) => set({ targetDurationMinutes: minutes }),
 
       setDoughTemp: (tempF) => set({ doughTempF: tempF }),
+      setDoughDetails: (patch) => set((state) => ({ doughDetails: { ...state.doughDetails, ...patch } })),
+      resetDoughDetails: () => set({ doughDetails: TYPICAL_DOUGH }),
 
       setTempUnit: (unit) => set({ tempUnit: unit }),
 
@@ -264,6 +276,8 @@ export const useBakeStore = create<BakeState>()(
       // v1 → v2 added optional fields (tempUnit, riseMarks, per-session
       // temp/rise/foldTimestamps, photoUri/notes). All additive: old rows
       // simply lack the fields, and initial-state merge supplies defaults.
+      // doughDetails (Dec 2026) is additive the same way: a store saved
+      // before it existed loads with TYPICAL_DOUGH.
       migrate: (persisted) => persisted as BakeState,
       storage: createJSONStorage(() => sqliteStorage),
     }

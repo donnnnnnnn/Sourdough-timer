@@ -34,6 +34,7 @@ import { AppText } from '@/components/ui/AppText';
 import { Chip } from '@/components/ui/Chip';
 import { Corridor } from '@/components/ui/Corridor';
 import { Dial } from '@/components/ui/Dial';
+import { DoughDetailsSection } from '@/components/DoughDetailsSection';
 import { DoughButton } from '@/components/ui/DoughButton';
 import { Icon } from '@/components/ui/Icon';
 import { Journey } from '@/components/ui/Journey';
@@ -393,6 +394,9 @@ export default function HomeScreen() {
     setDoughTemp,
     setTempUnit,
     addRiseMark,
+    doughDetails,
+    setDoughDetails,
+    resetDoughDetails,
   } = useBakeStore();
 
   const [selectedInterval, setSelectedInterval] = useState(30);
@@ -945,6 +949,8 @@ export default function HomeScreen() {
                       ))}
                     </View>
                   </View>
+
+                  <DoughDetailsSection value={doughDetails} onChange={setDoughDetails} onReset={resetDoughDetails} />
 
                   {!autolyseRunning && !autolyseDone && (
                     <View style={{ marginTop: 14 }}>

@@ -150,7 +150,7 @@ function checkPlacement(C, scope, field, dough) {
       assert(mate < 0 || group.indices.includes(mate), 'tear spans patches');
     }
   }
-  for (const progress of [0.28, 0.56, 0.70, 0.74, 0.85, 0.97, 1]) {
+  for (const progress of [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1]) {
     mask.clear(C.TRANSPARENT);
     const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
     const specimen = scope.layoutScope(field, st);
@@ -170,12 +170,14 @@ function checkPlacement(C, scope, field, dough) {
         }
       }
     }
-    // Include even the dormant colonies. Expand the widest body stroke
+    // Include even the dormant colonies. Expand each body stroke
     // by the maximum diagonal drift, regardless of actual light or phase.
     paint.setStyle(C.PaintStyle.Stroke);
     paint.setStrokeCap(C.StrokeCap.Round);
-    paint.setStrokeWidth(2.4 + 2 * Math.SQRT2 * (field.settings.rodMotion ? 0.13 : 0.72));
-    for (const { path } of field.crowd) mask.drawPath(path, paint);
+    for (const { path, width } of field.crowd) {
+      paint.setStrokeWidth(width + 2 * Math.SQRT2 * (field.settings.rodMotion ? 0.13 : 0.72));
+      mask.drawPath(path, paint);
+    }
     paint.setStyle(C.PaintStyle.Fill);
     checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask));
   }
@@ -246,17 +248,22 @@ async function run() {
   assert.deepEqual(realField.settings, realistic);
   assert.deepEqual(field.settings, beautiful);
 
-  function render(progress, time, selected) {
+  function render(progress, time, selected, crop = false) {
     flags.setPerfFlags({ scope: !!selected, real: selected === realField });
     const st = Object.freeze(dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []));
     const layout = selected ? { scope: scope.layoutScope(selected, st) } : scene.buildLayout(st, W, H);
     const cache = scene.makeSlowPicCache();
     draws = 0;
     const pic = scene.recordScenePicture({ st, layout, W, H, progress, dim: 1 }, time, cache);
-    const surface = C.MakeSurface(2 * W, 2 * H);
+    // Replay a wall at twice the still's magnification from the same
+    // vector picture, including the original vignette and stage drift.
+    const surface = crop ? C.MakeSurface(800, 760) : C.MakeSurface(2 * W, 2 * H);
     const c = surface.getCanvas();
     c.clear(C.BLACK);
-    c.scale(2, 2);
+    if (crop) {
+      c.scale(4, 4);
+      c.translate(-18, -503);
+    } else c.scale(2, 2);
     c.drawPicture(pic);
     surface.flush();
     const image = surface.makeImageSnapshot();
@@ -285,8 +292,12 @@ async function run() {
   }
 
   if (write) fs.mkdirSync(dir, { recursive: true });
-  // Time-zero review 3 counts at the same quantised model steps.
-  const points = [[50, 234], [100, 244], [130, 252], [160, 267]];
+  function checkStill(file, bytes) {
+    if (write) fs.writeFileSync(file, bytes);
+    else assert(bytes.equals(fs.readFileSync(file)), 'stale still ' + file);
+  }
+  // Time-zero counts from 60760cc at identical quantised model steps.
+  const points = [[50, 236], [100, 248], [115, 253], [130, 257], [145, 261], [160, 272]];
   for (const selected of [field, realField]) {
     const real = selected === realField;
     const name = real ? 'realistic' : 'beautiful';
@@ -301,10 +312,12 @@ async function run() {
       assert(rods >= (real ? 20 : 5) * 43, 'too few background rods');
       assert(sample.draws <= baseline * (real ? 1.2 : 1.1));
       console.log(name, percent + '% plan, model', p, 'draws', sample.draws, 'background rods', rods);
-      if (real && percent !== 100) continue;
+      if (real && percent !== 100 && percent !== 130) continue;
       const file = dir + '/plan-' + String(percent).padStart(3, '0') + '-' + name + '.png';
-      if (write) fs.writeFileSync(file, sample.bytes);
-      else assert(sample.bytes.equals(fs.readFileSync(file)), 'stale still ' + file);
+      checkStill(file, sample.bytes);
+      if (!real && percent === 100) {
+        checkStill(dir + '/plan-100-beautiful-wall-2x.png', render(p, 0, selected, true).bytes);
+      }
     }
     const still = render(0.85, 0, selected);
     assert(!still.bytes.equals(render(0.85, 0.5, selected).bytes), 'frozen scope');
@@ -321,7 +334,63 @@ async function run() {
   for (const selected of [field, realField]) {
     console.log(selected === field ? 'beautiful' : 'realistic');
     checkPlacement(C, scope, selected, dough);
+    checkCrumb(selected);
     checkScrub(selected);
+  }
+
+  function checkCrumb(field) {
+    const sites = field.lattice.cells;
+    const mean = a => a.reduce((sum, n) => sum + n, 0) / a.length;
+    const tunnels = [5, 12, 21];
+    const patches = [8, 11, 16, 18, 19];
+    let peak, previous;
+    for (const percent of [25, 50, 70, 85, 100, 115, 130, 145, 160]) {
+      const foam = scope.layoutScope(field, state(live(percent / 100))).foam;
+      // Measure 12 chords through each site in the actual smoothed gas
+      // paths. Compare long axes to the mean width of nearby cells.
+      function widths(i) {
+        const { x, y } = sites[i];
+        const path = foam.groups.find(g => g.cells.contains(x, y)).cells;
+        const radii = Array.from({ length: 24 }, (_, k) => {
+          const dx = Math.cos(k * Math.PI / 12), dy = Math.sin(k * Math.PI / 12);
+          let r = 0;
+          while (r < 140 && path.contains(x + r * dx, y + r * dy)) r++;
+          return r;
+        });
+        return radii.slice(0, 12).map((r, k) => r + radii[k + 12]);
+      }
+      if (percent <= 85) {
+        for (const i of tunnels) {
+          const neighbours = sites.flatMap(({ x, y }, j) =>
+            !tunnels.includes(j) && Math.hypot(x - sites[i].x, y - sites[i].y) < 155 ? widths(j) : []);
+          const axes = widths(i), ratio = Math.max(...axes) / mean(neighbours);
+          if (percent === 85) assert(ratio < 1.7);
+          else {
+            assert(ratio >= 2 && ratio <= 3, 'tunnel width at ' + percent);
+            assert(Math.max(...axes) >= 2 * Math.min(...axes), 'round tunnel');
+          }
+        }
+      }
+      if (percent === 100) {
+        peak = { widths: patches.map(i => mean(widths(i))), fibreAlpha: foam.fibreAlpha };
+      }
+      if (percent === 130) {
+        assert(Math.abs(foam.gloss - 0.8) < 0.03);
+        assert(Math.abs(foam.fibreAlpha / peak.fibreAlpha - 0.75) < 0.03);
+        patches.forEach((i, j) => {
+          const ratio = mean(widths(i)) / peak.widths[j];
+          assert(ratio >= 0.7 && ratio <= 0.8, 'dense patch at site ' + i);
+        });
+      }
+      if (percent > 100) {
+        for (const key of ['gloss', 'fibreAlpha', 'rate', 'amplitude']) {
+          assert(foam[key] < previous[key], key + ' failed to ease at ' + percent);
+        }
+        const count = foam.groups.reduce((n, g) => n + g.cells.toSVGString().split('M').length - 1, 0);
+        assert.equal(sites.length - count, { 115: 0, 130: 1, 145: 3, 160: 4 }[percent]);
+      }
+      previous = foam;
+    }
   }
 
   function checkScrub(field) {

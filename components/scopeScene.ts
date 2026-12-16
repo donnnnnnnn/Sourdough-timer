@@ -107,8 +107,12 @@ function makeOptics() {
       [35, silver, 0.1], [38, slate, 0], [49, silver, 0.19], [52, silver, 0.04], [60, pearl, 0.23],
       [62, slate, 0.02], [74, silver, 0.18], [77, slate, 0.01], [84, silver, 0.15], [88, silver, 0]),
     rodFog: radial([0, lilac, 0.65], [79, violet, 0.56], [138, violet, 0.32], [220, violet, 0]),
-    colony: linear(0, 844, [0, violet, 0.72], [0.32, lilac, 1], [0.59, 0xa783ee, 0.84],
-      [0.77, 0xe8bdeb, 0.93], [1, violet, 0.75]),
+    // One short mirrored gradient gives the distant rods lit ends
+    // and darker centres without separating the chains into draws.
+    colony: Skia.Shader.MakeLinearGradient(vec(0, 0), vec(21, -13),
+      [color([0, 0xf5d7ff, 1]), color([0, lilac, 0.91]), color([0, violet, 0.72]),
+        color([0, 0xb582e4, 0.84]), color([0, 0xf7bdef, 1]), color([0, violet, 0.77])],
+      [0, 0.12, 0.4, 0.63, 0.78, 1], TileMode.Mirror),
     poles: Skia.Shader.MakeLinearGradient(vec(-100, 0), vec(100, 0),
       [0xefbbef, 0xfff4ff, 0xac65e8, 0xd38aea, 0xa16ae3, 0xf7dff7, 0xe4a8ed]
         .map(rgb => color([0, rgb, 1])), [0, 0.14, 0.28, 0.51, 0.68, 0.86, 1], TileMode.Clamp),
@@ -260,7 +264,7 @@ export function buildScope(w: number, h: number, settings = getScopeRealism()) {
     return { pose, radii, halfLength };
   });
   const poses = yeast.map(cell => cell.pose);
-  const lattice = partition(poses, grains, rods);
+  const lattice = partition(poses, grains, rods, settings);
   const crowd = colonies(lattice, poses, grains, settings.bacteria, rand);
   const aspect = (h * 390) / (w * 844);
   return {
@@ -273,8 +277,8 @@ export function buildScope(w: number, h: number, settings = getScopeRealism()) {
 export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState) {
   const population = new Float32Array([
     0.48 + 0.52 * max(st.microbeActivity, st.acidity),
-    fade((st.acidity - 0.08) / 0.28),
-    fade((st.acidity - 0.48) / 0.46),
+    0.32 + 0.68 * fade(st.microbeActivity * 0.62 + st.acidity),
+    fade((st.acidity - 0.08) / 0.8),
   ]);
   return { ...field, population, foam: inflate(field.lattice, st, field.settings) };
 }
@@ -370,8 +374,8 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     stretch(c, g);
     c.drawPath(g.cells, ink(o, o.gas, 1, true));
     pen.setStyle(PaintStyle.Stroke);
-    pen.setStrokeWidth(12);
-    c.drawPath(g.cells, ink(o, o.fringe, 0.046));
+    pen.setStrokeWidth(s.settings.walls ? 15 : 12);
+    c.drawPath(g.cells, ink(o, o.fringe, s.settings.walls ? 0.076 : 0.046));
     pen.setStrokeWidth(6);
     c.drawPath(g.cells, ink(o, o.fringe, 0.10 * shimmer));
     pen.setStrokeWidth(2.7);
@@ -468,27 +472,27 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   }
 }
 
-// Three soft depth layers. Only these shared translations move, regardless
-// of population. The nested strokes feather each chain without a blur.
+// A soft background, half-sharp pairs and a late cohort. Move entire
+// paths together. Nested strokes feather each chain without a blur.
 function drawCrowd(c: SkCanvas, s: Scope, t: number) {
   const o = s.optics, pen = o.paint;
   const drift = s.settings.rodMotion ? 0.13 : 0.72;
   pen.setStyle(PaintStyle.Stroke);
   pen.setStrokeCap(StrokeCap.Round);
   for (let i = 0; i < s.crowd.length; i++) {
-    const a = s.population[i] * (s.settings.bacteria ? 0.84 : 1.32);
+    const a = s.population[i] * (s.settings.bacteria ? 0.77 : 1);
     if (a <= 0) continue;
     const path = s.crowd[i].path;
     c.save();
     c.translate(drift * sin(t * 0.91 + 3 * i), drift * cos(t * 0.71 + 5 * i));
-    // Two diffuse layers and a slightly sharper late one. At most five
-    // strokes even with every cohort visible.
+    // Broad scattered light in the distance, a narrower edge and
+    // a brighter core at mid-depth. Five strokes at full population.
     if (i < 2) {
-      pen.setStrokeWidth(4.9 - i * 0.7);
-      c.drawPath(path, ink(o, o.colony, a * 0.086));
+      pen.setStrokeWidth(i === 0 ? 7 : 6);
+      c.drawPath(path, ink(o, o.colony, a * (i === 0 ? 0.115 : 0.16)));
     }
-    pen.setStrokeWidth(2.4 - i * 0.18);
-    c.drawPath(path, ink(o, o.colony, a * (i === 2 ? 0.22 : 0.165)));
+    pen.setStrokeWidth(s.crowd[i].width);
+    c.drawPath(path, ink(o, o.colony, a * (i === 1 ? 0.60 : i === 0 ? 0.29 : 0.38)));
     c.restore();
   }
   pen.setStrokeCap(StrokeCap.Butt);

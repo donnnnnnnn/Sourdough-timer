@@ -188,7 +188,7 @@ still and scrolling. Keep the other chips fixed. Check the first tap
 separately, then compare fps, worst ms, late/s, hitch/s and JS work
 at similar panes/s after three seconds.
 
-With **scope** on, toggle **real** off → on → off. Look for more faint
+With **scope** on, toggle **real** off → on → off. Look for crowded
 lilac pairs in the walls, much less motion in the sharp chains, a wider
 range of air pocket sizes and thicker walls. Both chips default to off.
 
@@ -219,7 +219,25 @@ then rebuild the field and layout. Settings belong to the new field.
 The phone passes the four values from the **real** chip directly.
 On the 100% still, a sample along neighbouring site centres within
 154 pt of each other gave mean wall gaps of about 32% of the mean
-cell width in beautiful mode and 47% in realistic mode.
+cell width in beautiful mode and 49% in realistic mode after review 5.
+
+### [Review 5](animation-ideas/scope/claude-review-5.md) — reading the crumb
+
+- From 25% to 70% of plan, three existing cells stretch along open
+  diagonals. At 50% their long axes measure 2.6–2.9 times the mean
+  diameter of nearby cells in beautiful mode. Their short axes fill
+  out as the surrounding cells catch up by 85%.
+- At 115% the fibres start to sag. At 130% one seam has opened, two
+  patches have tightened and five cells there are 22–25% smaller than
+  at peak in beautiful mode. Fibre opacity is down 25%, rim brightness
+  down 20% and the breath takes 6.1 seconds. Three seams are open at
+  145% and four at 160%. Opposing offsets on cubic curves give slack
+  fibres an S bend. All contour and fibre changes happen at layout.
+- With realistic walls, the film brightens and the fibre bundles widen.
+  Site spacing limits the few pinched contacts. Realistic size spread
+  makes smaller sites lag progressively. Both limits also guide placement
+  of the [background chains](animation-ideas/scope/plan-100-beautiful-wall-2x.png).
+  The crop replays a 200 × 190 pt area at twice the still magnification.
 
 ### How it draws
 
@@ -267,9 +285,12 @@ cell width in beautiful mode and 47% in realistic mode.
   reserve the full gas contours, tear openings, peak stretch and drift.
   This lets the same chains stay in place as progress changes. Layout
   sets the visibility of each group from activity and acidity. The
-  slow picture moves each group together and uses two to five strokes
-  total, with rounded caps and softer outer edges on the two deepest
-  groups. No per-rod work for these paths during frame recording.
+  slow picture moves each group together. Four strokes give the soft
+  background and brighter middle layer rounded caps and diffuse edges.
+  A fifth stroke adds the later population. A cached mirrored gradient
+  varies the light along the rods. The crowded setting shortens them
+  slightly so individual pairs stay legible. No per-rod work for these
+  paths during frame recording.
 - The fast picture adds selected sharp rods, a source-over vignette and, when
   idle, a black wash. Both pictures use the same stage motion, with
   bounded parallax and jitter. The focus sweeps over roughly 11 seconds,
@@ -282,19 +303,23 @@ cell width in beautiful mode and 47% in realistic mode.
 ### CanvasKit check
 
 Run `node tools/scope-check.cjs --sweep` from the repository root.
-It replays both recorded layers on black, compares the five plan stills
+It replays both recorded layers on black, compares eight stills and the crop
 and counts primitive draws. Use `--write` to regenerate those PNGs.
 The field is 390 × 844 pt at 2× with default inputs and no folds.
 Totals at time zero include both full passes and exclude the wrapper
-and glass panes. The baseline is review 3 at identical model steps.
-Rod counts below exclude the foreground chains (up to 43 more rods).
+and glass panes. The baseline is `60760cc` at identical model steps.
+Rod counts include all background paths with positive opacity and
+exclude the foreground chains (up to 43 more rods). The last group
+continues to brighten past 100% as acidity rises.
 
-| Plan | Model | Review 3 draws | Beautiful draws | Realistic draws | Background rods, beautiful / realistic |
+| Plan | Model | Review 4 draws | Beautiful draws | Realistic draws | Background rods, beautiful / realistic |
 |------|------:|---------------:|----------------:|----------------:|---------------------------------------:|
-| [50%](animation-ideas/scope/plan-050-beautiful.png) | 28% | 234 | 236 | 236 | 225 / 881 |
-| [100%](animation-ideas/scope/plan-100-beautiful.png) | 56% | 244 | 248 | [248](animation-ideas/scope/plan-100-realistic.png) | 281 / 998 |
-| [130%](animation-ideas/scope/plan-130-beautiful.png) | 74% | 252 | 257 | 257 | 346 / 1,123 |
-| [160%](animation-ideas/scope/plan-160-beautiful.png) | 100% | 267 | 272 | 272 | 346 / 1,123 |
+| [50%](animation-ideas/scope/plan-050-beautiful.png) | 28% | 236 | 238 | 238 | 228 / 881 |
+| [100%](animation-ideas/scope/plan-100-beautiful.png) | 56% | 248 | 249 | [249](animation-ideas/scope/plan-100-realistic.png) | 344 / 1,117 |
+| [115%](animation-ideas/scope/plan-115-beautiful.png) | 63% | 253 | 253 | 253 | 344 / 1,117 |
+| [130%](animation-ideas/scope/plan-130-beautiful.png) | 74% | 257 | 257 | [257](animation-ideas/scope/plan-130-realistic.png) | 344 / 1,117 |
+| [145%](animation-ideas/scope/plan-145-beautiful.png) | 87% | 261 | 261 | 261 | 344 / 1,117 |
+| [160%](animation-ideas/scope/plan-160-beautiful.png) | 100% | 272 | 272 | 272 | 344 / 1,117 |
 
 The older `p…` stills and [85% clip](animation-ideas/scope/wall-motion-85.mp4)
 show review 3. Across 1,800 samples per stage (30/s), at 85% model
@@ -302,16 +327,18 @@ progress, draws ranged from 393–420 in the original scene and 234–278
 in either scope mode. At 97% the ranges were 287–302 and 249–292.
 Six samples at 97% cost one to four more draws than the original.
 At 85% with 87% hydration, beautiful mode peaked at 288 at 90°F and
-265 at 65°F. A whole-grain bake with 90% hydration and flour strength
+266 at 65°F. A whole-grain bake with 90% hydration and flour strength
 1 peaked at 290.
 
 Both modes scrub all 201 model steps forward and back. The sweep checks
 four reversible merges, site retention, the timeline and independent
-switches. It samples 480 poses at 0.2 s intervals at each of seven model
-steps. The 4× coverage masks compare yeast, buds, starch and rod bodies
+switches. It measures 12 diameters through each sampled site, checks
+the tunnels and dense patches and follows the drop in brightness and
+breathing after peak. It samples 480 poses at 0.2 s intervals at each
+of 12 model steps. The 4× coverage masks compare yeast, buds, starch and rod bodies
 (excluding glow) to full swell, rest and full contraction at five axis
 angles. They include the entire drift range of all background chains.
-The smallest sampled gap was 1.5 pt in beautiful mode and 3.25 pt in
+The smallest sampled gap was 1.5 pt in beautiful mode and 3.5 pt in
 realistic mode. Separate patches kept a wall between gas interiors.
 
 The combined paths have many segments. Draw counts alone cannot predict

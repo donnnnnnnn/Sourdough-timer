@@ -112,7 +112,7 @@ Chips (each flips a `perfFlags` value live, no rebuild):
 | `pane res` | 100% / 50% | (build #26) Pane surface backing resolution. Blurred content only, so visually identical; 4× fewer pixels per pane op. |
 | `glass` | on / plain | (build #26) DIAGNOSTIC: `plain` = panes skip blur + replay. Splits the frame cost between panes and scene in one tap. |
 | `scope` | off / on | Magnified darkfield scene. Off keeps the original scene and its film, bend and grain experiments. |
-| `real` | off / on | With scope enabled, switch all four realism settings together. Off selects the beautiful version. |
+| `real` | off / on | With scope enabled, off uses Donn’s mix. On enables all four realism settings. |
 | `sim` | live / bulk 85% / bulk 97% | Forces the scene to a late-bulk cast immediately — test the worst case without a 5-hour bake. Also un-dims the idle field while active. |
 
 The `sim` chip only affects the SCENE (organism density/progress feeding
@@ -188,9 +188,9 @@ still and scrolling. Keep the other chips fixed. Check the first tap
 separately, then compare fps, worst ms, late/s, hitch/s and JS work
 at similar panes/s after three seconds.
 
-With **scope** on, toggle **real** off → on → off. Look for crowded
-lilac pairs in the walls, much less motion in the sharp chains, a wider
-range of air pocket sizes and thicker walls. Both chips default to off.
+With **scope** on, toggle **real** off → on → off. Look for much less
+motion in the sharp chains and thicker walls. Both settings keep the
+crowded lilac pairs and the wider range of air pocket sizes. Both chips default to off.
 
 ### [Review 4](animation-ideas/scope/claude-review-4.md) — the baker’s clock
 
@@ -216,7 +216,7 @@ evidence and artistic choices. The reference books are still pending.
 For the browser, call `setScopeRealism` with any subset of `sizeSpread`,
 `bacteria`, `rodMotion` and `walls`. Read back with `getScopeRealism()`,
 then rebuild the field and layout. Settings belong to the new field.
-The phone passes the four values from the **real** chip directly.
+The phone uses the module defaults unless **real** is on.
 On the 100% still, a sample along neighbouring site centres within
 154 pt of each other gave mean wall gaps of about 32% of the mean
 cell width in beautiful mode and 49% in realistic mode after review 5.
@@ -254,7 +254,7 @@ slump locations, seam order and timing, starter vigour and wall colonies.
 A layout-only clearance and bidirectional merge check rejects candidates
 before path creation. After eight misses use the original anchors. Run
 `node tools/scope-check.cjs --seeds` for the more expensive CanvasKit check
-of 50 seeds in both modes, with peak and fully torn masks and all 201 steps
+of 50 seeds in beautiful, realistic and mixed modes, with peak and fully torn masks and all 201 steps
 forward and back. Crowd motion samples the same long noise table as the
 other layers. At 6.5 samples/s its shortest repeat exceeds 157 seconds.
 No additional draws or per-frame paths.
@@ -286,6 +286,56 @@ comparison and seeds 1–3. Time-zero draws match 545fbb1 in both modes
 at 50/100/130/160% (238/249/257/272). These are CanvasKit primitive counts.
 Use `--inputs` to check folded fields at 68, 81 and 88 °F.
 
+### [Scope review 7](animation-ideas/scope/claude-review-7.md)
+
+With **scope** on and **real** off, the app uses realistic size spread and
+bacteria count with beautiful rod motion and wall thickness. The preview
+can set each switch independently. At 50/100/130/160% of plan the mixed
+default costs **238/249/257/272** primitive draws at time zero. Extra rods
+share the existing colony paths. Compare scrolling and stationary HUD
+readings at equal pane rates, especially fps, worst ms, late/s, hitch/s
+and JS work. CanvasKit cannot measure Pixel 9 frame pacing.
+
+Pass the five optional numbers through `ScopeBake` to `scopeDough`. The
+timer owns the plan. This branch leaves the store hookup to Claude.
+The model still gets `DEFAULT_INPUTS` at 76 °F and the same folds.
+Only the existing rise observation can nudge the plan fraction.
+The [five stills](animation-ideas/scope/review-7) use seed zero at 390 × 844.
+
+- At 75% water, 12.7% protein, 20% starter, 2% salt and no whole grain,
+  the visual multipliers are neutral. The hydration ramp is divided by
+  its 75% value (1.048). Wetter pockets expand within their reserved
+  clearance, with thinner rims, more waviness and a looser breath.
+- Weaker flour opens seams earlier and thins the fibre bundles. The
+  field caches one alternate lattice and colony set for five or six
+  merges. Only the extra pairs need new contour axes. Whole grain
+  tightens pockets and advances tears. Amber flakes interrupt the
+  bundles and cost one combined path and one slow draw when present.
+- Starter changes early cell density, easing out between 40% and 80%
+  of plan. Whole grain boosts violet colonies. Salt changes activity,
+  strand alignment and pocket size. Combined visual multipliers are
+  bounded at 0.5–1.8. These are art choices pending book verification.
+- Between 90% and 99% model progress the last buds overlap the busiest
+  rod chains. A cache of 33 additive gradient blends draws each partly
+  focused small starch grain in one pass. It rounds focus to the nearest
+  1/32 in that window. Other stages retain the original two passes.
+  All geometry and shaders are built outside the frame loop.
+
+Run `node tools/scope-check.cjs --details` to compare the five stills,
+check timing with marks and folds, and sweep nine individual extremes
+plus three combinations. Add `--write` to refresh only review 7.
+The sweep checks mixed clearance at peak and full collapse, paths
+forward and backward, all three draw modes and the late overlap at
+half-percent intervals. Review 7 measured a 1 pt minimum gap and 290
+peak draws against the 292 ceiling. The standard 50 seeds passed in
+all three modes with a 1 pt minimum gap. Of those, 37 passed first
+try, nine needed one retry and four needed two.
+
+Use `--wet-seeds` for the tighter combination of 95% water, 9% protein,
+40% starter and 1% salt at 81 °F. It checks all 50 mixed fields at
+49% and 100% model progress, including the two extra weak-flour seams.
+All 50 passed with a minimum measured gap of 0.25 pt.
+
 ### How it draws
 
 - [Claude’s second review](animation-ideas/scope/claude-review-2.md)
@@ -303,7 +353,7 @@ Use `--inputs` to check folded fields at 68, 81 and 88 °F.
   every 0.5% of progress. It rebuilds three paths per patch.
   One contour path serves both dark interiors and luminous rims. The
   others hold the reflections and fibres. Inflation follows rise. Damage and lost integrity open the matrix.
-  Four selected walls thin and pull apart over six percentage points
+  Four to six selected walls thin and pull apart over six percentage points
   each on the model curve. The opening
   follows progress in both directions. The timer and dough model
   are unchanged.
@@ -320,7 +370,7 @@ Use `--inputs` to check folded fields at 68, 81 and 88 °F.
   the existing reflections along them. This costs one extra translation
   per patch and a noise sample per visible long chain. The frame loop
   reuses the clock and four motion values per patch.
-- The slow picture spends 50 draws on foam, up from eight in `d51c2ca`.
+- The slow picture spends 50 draws on white-flour foam, up from eight in `d51c2ca`.
   One film spans the screen. Each patch draws its fibres, fills its dark
   cells, strokes the contours four times and adds reflections. The
   other slow draws cover silver starch, most rods and gold yeast. Up to
@@ -370,8 +420,8 @@ continues to brighten past 100% as acidity rises.
 The older `p…` stills and [85% clip](animation-ideas/scope/wall-motion-85.mp4)
 show review 3. Across 1,800 samples per stage (30/s), at 85% model
 progress, draws ranged from 393–420 in the original scene and 234–278
-in either scope mode. At 97% the ranges were 287–302 and 249–292.
-Six samples at 97% cost one to four more draws than the original.
+in either scope mode. At 97% the ranges were 287–302 and 241–277.
+Every sample stayed below the original.
 At 85% with 87% hydration, beautiful mode peaked at 288 at 90°F and
 266 at 65°F. A whole-grain bake with 90% hydration and flour strength
 1 peaked at 290.

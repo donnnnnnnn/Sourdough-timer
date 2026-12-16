@@ -1,4 +1,4 @@
-// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --inputs
+// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --wet-seeds | --inputs | --details [--write]
 // Record the app's actual slow and fast pictures in CanvasKit, then replay on
 // black at 1x. Counts are primitive draws for both passes, excluding cards.
 // No emulator, Metro, app launch, or alternate copy of the drawing code.
@@ -100,7 +100,7 @@ function checkExtremes(C, scope, specimen, progress, bodies) {
 
 // Check the actual draw transforms, including jitter, buds and swimming.
 // Undo the common stage transform to sample in the gas path's coordinates.
-function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEFAULT_BAKE) {
+function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEFAULT_BAKE, steps) {
   let worst = Infinity;
   const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
   const coverage = C.MakeSurface(maskWidth, maskHeight), mask = coverage.getCanvas();
@@ -157,7 +157,7 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
       assert(mate < 0 || group.indices.includes(mate), 'tear spans patches');
     }
   }
-  for (const progress of seeded ? [0.56, 1] : [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1]) {
+  for (const progress of steps ?? (seeded ? [0.56, 1] : [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1])) {
     mask.clear(C.TRANSPARENT);
     const { st, mood } = scope.scopeDough(scope.scopePlan(progress), bake);
     const specimen = scope.layoutScope(field, st, mood);
@@ -182,12 +182,13 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
     // by the maximum diagonal drift, regardless of actual light or phase.
     paint.setStyle(C.PaintStyle.Stroke);
     paint.setStrokeCap(C.StrokeCap.Round);
-    for (const { path, width } of field.crowd) {
+    for (const { path, width } of specimen.crowd) {
       paint.setStrokeWidth(width + 2 * Math.SQRT2 * (field.settings.rodMotion ? 0.13 : 0.72));
       mask.drawPath(path, paint);
     }
     paint.setStyle(C.PaintStyle.Fill);
     worst = Math.min(worst, checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask)));
+    specimen.foam.bran?.delete();
     for (const g of groups) {
       g.cells.delete(); g.fibres.delete(); g.light.delete();
     }
@@ -266,7 +267,10 @@ async function run() {
   assert.equal(flags.getPerfFlags().real, false);
   const beautiful = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
   const realistic = { sizeSpread: true, bacteria: true, rodMotion: true, walls: true };
-  assert.deepEqual(scope.getScopeRealism(), beautiful);
+  const mixed = { ...beautiful, sizeSpread: true, bacteria: true };
+  assert.deepEqual(scope.getScopeRealism(), mixed);
+  const appField = scope.buildScope(W, H);
+  scope.setScopeRealism(beautiful);
   const field = scope.buildScope(W, H);
   scope.setScopeRealism(realistic);
   const realField = scope.buildScope(W, H);
@@ -350,15 +354,112 @@ async function run() {
   }
   // Time-zero counts from 545fbb1 at the same plan percentages.
   const points = [[50, 238], [100, 249], [115, 253], [130, 257], [145, 261], [160, 272]];
+  if (process.argv.includes('--details')) {
+    const typical = { hydration: 0.75, proteinPct: 12.7, wholeGrain: 0, inoculation: 0.2, salt: 0.02 };
+    const folder = 'docs/animation-ideas/scope/review-7';
+    if (write) fs.mkdirSync(folder, { recursive: true });
+    for (const [name, fraction, change] of [
+      ['100-typical', 1, typical], ['100-hydration-90', 1, { hydration: 0.9 }],
+      ['100-whole-grain', 1, { wholeGrain: 1 }], ['100-protein-11.7', 1, { proteinPct: 11.7 }],
+      ['030-starter-35', 0.3, { inoculation: 0.35 }],
+    ]) {
+      const sample = render(live(fraction), 0, appField, { ...scope.DEFAULT_BAKE, ...change });
+      assert.equal(sample.bytes.equals(render(live(fraction), 0, appField).bytes), change === typical);
+      checkStill(folder + '/plan-' + name + '.png', sample.bytes);
+    }
+    for (const [percent, baseline] of points) {
+      const sample = render(live(percent / 100), 0, appField);
+      console.log('mixed', percent, sample.draws);
+      assert(sample.draws <= baseline * 1.1);
+    }
+    assert.deepEqual(bakeAt(0.8, { inoculation: 0.4 }), bakeAt(0.8));
+    near(bakeAt(0.3, { inoculation: 0.05 }).mood.starter, 0.6);
+    near(bakeAt(0.3, { inoculation: 0.4 }).mood.starter, Math.SQRT2);
+    assert.equal(bakeAt(1, { proteinPct: 11.7 }).mood.merges, 5);
+    assert.equal(bakeAt(1, { proteinPct: 9 }).mood.merges, 6);
+    assert.equal(bakeAt(1, { proteinPct: 14.5 }).mood.merges, 4);
+    assert(bakeAt(1, { hydration: 0.95 }).mood.size > 1);
+    assert(bakeAt(1, { hydration: 0.60 }).mood.size < 1);
+    const extremes = [
+      { hydration: 0.6 }, { hydration: 0.95 }, { proteinPct: 9 }, { proteinPct: 14.5 },
+      { wholeGrain: 1 }, { inoculation: 0.05 }, { inoculation: 0.4 }, { salt: 0.01 }, { salt: 0.03 },
+      { hydration: 0.95, proteinPct: 9, wholeGrain: 1, inoculation: 0.4, salt: 0.01 },
+      { hydration: 0.6, proteinPct: 14.5, wholeGrain: 1, inoculation: 0.05, salt: 0.03 },
+      { hydration: 0.95, proteinPct: 9, inoculation: 0.4, salt: 0.01 },
+    ];
+    let peak = 0, worst = Infinity;
+    // Sample the overlap of fading buds and late chains between checkpoints.
+    for (let step = 290; step <= 320; step++) {
+      const { st, mood } = bakeAt(step / 200, { wholeGrain: 1, salt: 0.01, tempF: 81 });
+      const specimen = scope.layoutScope(appField, st, mood);
+      for (let frame = 0; frame < 600; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 10));
+      assert(peak <= budget, 'peak ' + peak + ' at plan step ' + step);
+      specimen.foam.bran.delete();
+      for (const g of specimen.foam.groups) {
+        g.cells.delete(); g.fibres.delete(); g.light.delete();
+      }
+    }
+    for (const change of extremes) {
+      console.log('details', JSON.stringify(change));
+      const bake = { ...scope.DEFAULT_BAKE, ...change };
+      for (const [percent, baseline] of [[30, 238], ...points]) {
+        const fraction = percent / 100;
+        assert.deepEqual(bakeAt(fraction, typical), bakeAt(fraction));
+        assert.deepEqual(bakeAt(fraction, { ...change, ...observed, ...folded }).st,
+          bakeAt(fraction, { ...observed, ...folded }).st);
+        const { st, mood } = scope.scopeDough(fraction, bake);
+        assert.deepEqual(st, bakeAt(fraction).st);
+        for (const selected of [appField, field, realField]) {
+          const specimen = scope.layoutScope(selected, st, mood);
+          assert(specimen.vigour >= 0.5 && specimen.vigour <= 1.8);
+          assert.equal(!!specimen.foam.bran, !!change.wholeGrain);
+          const limit = baseline * (selected.settings.bacteria ? 1.2 : 1.1);
+          const initial = countScope(specimen, st, 0);
+          assert(initial <= limit, percent + '% draws ' + initial + ' > ' + limit);
+          for (let frame = 0; frame < 120; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 2));
+          assert(peak <= budget, 'peak ' + peak);
+          specimen.foam.bran?.delete();
+          for (const g of specimen.foam.groups) {
+            g.cells.delete(); g.fibres.delete(); g.light.delete();
+          }
+        }
+      }
+      worst = Math.min(worst, checkPlacement(C, scope, appField, dough, true, bake));
+      checkScrub(appField, bake);
+    }
+    console.log('Extreme worst clearance', worst, 'pt, peak draws', peak);
+    return;
+  }
+  if (process.argv.includes('--wet-seeds')) {
+    // The first wide-open step and the two extra weak-flour throats.
+    let worst = Infinity;
+    for (let seed = 1; seed <= 50; seed++) {
+      const bake = { ...scope.DEFAULT_BAKE, seed, tempF: 81, hydration: 0.95,
+        proteinPct: 9, inoculation: 0.4, salt: 0.01 };
+      const candidate = scope.buildScope(W, H, mixed, seed);
+      console.log('wet seed', seed);
+      worst = Math.min(worst, checkPlacement(C, scope, candidate, dough, true, bake, [0.49, 1]));
+      for (const layer of candidate.forStrength(6).crowd) layer.path.delete();
+      releaseField(candidate);
+    }
+    console.log('Wet seed worst clearance', worst);
+    return;
+  }
+  function releaseField(candidate) {
+    candidate.lattice.film.delete();
+    for (const item of candidate.crowd) item.path.delete();
+    for (const cell of candidate.yeast) cell.fine.delete();
+    for (const path of [candidate.dust, candidate.chip, candidate.highlights]) path.delete();
+  }
   if (process.argv.includes('--seeds')) {
     let first = 0, worst = Infinity;
     const start = Number(process.env.SCOPE_FIRST ?? 1);
     const end = Number(process.env.SCOPE_LAST ?? 50);
     assert(Number.isInteger(start) && Number.isInteger(end) && end >= start);
     for (let seed = start; seed <= end; seed++) {
-      for (const settings of [beautiful, realistic]) {
+      for (const settings of [beautiful, realistic, mixed]) {
         const candidate = scope.buildScope(W, H, settings, seed);
-        console.log('seed', seed, 'real', settings.walls, 'retries', candidate.attempt);
+        console.log('seed', seed, settings === mixed ? 'mixed' : settings.walls ? 'realistic' : 'beautiful', 'retries', candidate.attempt);
         if (settings === beautiful && !candidate.attempt) first++;
         assert(candidate.attempt < 8);
         worst = Math.min(worst, checkPlacement(C, scope, candidate, dough, true));
@@ -373,17 +474,14 @@ async function run() {
           }
         }
         checkScrub(candidate);
-        candidate.lattice.film.delete();
-        for (const item of candidate.crowd) item.path.delete();
-        for (const cell of candidate.yeast) cell.fine.delete();
-        for (const path of [candidate.dust, candidate.chip, candidate.highlights]) path.delete();
+        releaseField(candidate);
       }
     }
     console.log(end - start + 1, 'seeds, first pass', first, 'worst clearance', worst);
     return;
   }
   if (process.argv.includes('--inputs')) {
-    for (const selected of [field, realField]) {
+    for (const selected of [field, realField, appField]) {
       for (const tempF of [68, 81, 88]) {
         const recipe = { ...scope.DEFAULT_BAKE, tempF, ...folded };
         console.log('folded at', tempF, 'real', selected.settings.walls);
@@ -511,7 +609,7 @@ async function run() {
     }
   }
 
-  function checkScrub(field) {
+  function checkScrub(field, bake = scope.DEFAULT_BAKE) {
     // Scrub every half-percent both ways. Each original site stays in gas,
     // and contours can disappear only in four reversible pairwise merges.
     const samples = [];
@@ -519,23 +617,28 @@ async function run() {
     for (let i = 0; i <= 400; i++) {
       const step = Math.min(i, 400 - i);
       const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
-      const { groups, amplitude, gloss, filmAlpha } = layout(scope, field, st).foam;
+      const { mood } = scope.scopeDough(scope.scopePlan(step / 200), bake);
+      const { groups, amplitude, gloss, filmAlpha, bran } = scope.layoutScope(field, st, mood).foam;
       assert(filmAlpha >= 0.7 && filmAlpha <= 1);
-      if (step === 112) assert(amplitude > 0.05 && gloss === 1);
-      if (step === 200) assert(amplitude < 0.04 && gloss < 0.8);
+      if (step === 112 && bake === scope.DEFAULT_BAKE) assert(amplitude > 0.05 && gloss === 1);
+      if (step === 200) assert(amplitude < (bake === scope.DEFAULT_BAKE ? 0.04 : 0.05) && gloss < 0.8);
       const cmds = groups.flatMap(g => [g.cells, g.fibres, g.light].map(path => {
         const a = Float32Array.from(path.toCmds());
         assert(a.every(Number.isFinite));
         return Buffer.from(a.buffer);
       }));
 
+      if (bran) {
+        cmds.push(Buffer.from(Float32Array.from(bran.toCmds()).buffer));
+        bran.delete();
+      }
       for (const { x, y } of field.lattice.cells) {
         assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);
       }
       if (i <= 200) {
         const count = groups.reduce((n, g) => n + g.cells.toSVGString().split('M').length - 1, 0);
         assert(count === previousCount || count === previousCount - 1);
-        if (step <= 130) assert.equal(count, 28, 'premature tear');
+        if (step <= 130 && bake === scope.DEFAULT_BAKE) assert.equal(count, 28, 'premature tear');
         previousCount = count;
         samples.push(cmds);
       } else {
@@ -547,8 +650,9 @@ async function run() {
         light.delete();
       }
     }
-    assert.equal(previousCount, field.lattice.cells.length - 4);
-    console.log('Reversible foam at 201 progress steps, four merges');
+    const expectedMerges = scope.scopeDough(1, bake).mood.merges;
+    assert.equal(previousCount, field.lattice.cells.length - expectedMerges);
+    console.log('Reversible foam at 201 progress steps,', expectedMerges, 'merges');
   }
 
   for (const p of [0.85, 0.97]) {

@@ -14,7 +14,7 @@ const rad = Math.PI / 180;
 const clamp = (v: number) => max(0, min(1, v));
 
 export type ScopeRealism = { sizeSpread: boolean; bacteria: boolean; rodMotion: boolean; walls: boolean };
-let realism: ScopeRealism = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
+let realism: ScopeRealism = { sizeSpread: true, bacteria: true, rodMotion: false, walls: false };
 
 export function setScopeRealism(r: Partial<ScopeRealism>): void {
   realism = { ...realism, ...r };
@@ -42,6 +42,11 @@ export function scopePlan(progress: number) {
 }
 
 export type ScopeBake = {
+  hydration?: number;
+  inoculation?: number;
+  proteinPct?: number;
+  wholeGrain?: number;
+  salt?: number;
   seed: number;
   tempF: number;
   foldsAt: number[];
@@ -49,6 +54,8 @@ export type ScopeBake = {
 };
 export const DEFAULT_BAKE: ScopeBake = { seed: 0, tempF: 76, foldsAt: [], riseMarks: [] }; // (art choice)
 export type ScopeMood = {
+  size: number; irregularity: number; wallWidth: number; bran: number;
+  strengthDelta: number; tearShift: number; merges: number; starter: number;
   phi: number; inflation: number; bacteria: number; vigour: number;
   slack: number; settle: number; alignment: number; tunnelShrink: number;
 };
@@ -95,11 +102,33 @@ export function scopeDough(fraction: number, bake: ScopeBake): { st: DoughState;
     const g = (t: number) => Math.exp(-(((t - optimum) / 7) ** 2));
     return max(0.6, min(1.6, g(temp) / g(reference)));
   }
+  // The timer already adjusted the plan. These visual responses never
+  // enter computeDoughState or the rise correction (TODO verify against references).
+  // All defaults, limits and response coefficients below are (art choice).
+  const { hydration: h = 0.75, proteinPct = 12.7, wholeGrain = 0,
+    inoculation = 0.20, salt = 0.02 } = bake;
+  const bran = clamp(wholeGrain);
+  // Match flourStrengthFromProtein in the app, centred exactly at bread flour.
+  const strength = clamp((proteinPct - 9) / 4.4);
+  const strengthDelta = strength - (12.7 - 9) / 4.4;
+  const wet = clamp((h - 0.60) / 0.25) - 0.60;
+  // Normalize the 0.82–1.20 ramp at 75% to preserve review 6.
+  const size = (1 + 0.38 * wet / 1.048) * (1 - 0.22 * bran) * (1 - 3 * (salt - 0.02));
+  const starter = 1 + (max(0.6, min(1.6, sqrt(inoculation / 0.2))) - 1) *
+    (1 - fade((fraction - 0.4) / 0.4));
+  const activity = max(0.4, min(1.3, (0.04 - salt) / 0.02));
+  // Translate only seam thresholds through the two slopes around 120%.
+  // Advancing a weak seam can take it into the shallower segment (art choice).
+  const onsetShift = 0.15 * strengthDelta - 0.06 * bran;
   const mood: ScopeMood = {
+    size, bran, strengthDelta, starter, wallWidth: 1 - 0.36 * wet,
+    irregularity: 0.16 * wet - 0.10 * strengthDelta,
+    tearShift: progress - scopeProgress(fraction + shift - onsetShift),
+    merges: strength <= 0.60 ? 6 : strength < 0.78 ? 5 : 4,
     phi, inflation: phi / gasFraction(0.65), // reference rise (art choice)
-    bacteria: growth(32), vigour: growth(27), // Gänzle et al. 1998 (TODO verify against references)
-    slack: max(0.85, min(1.2, 1 + 0.02 * (temp - reference))), // (art choice)
-    settle, alignment: clamp(comb / 4), tunnelShrink: 0.7 ** early, // (art choice)
+    bacteria: growth(32) * activity * starter * (1 + 0.3 * bran), vigour: growth(27) * activity, // Gänzle et al. 1998 (TODO verify against references)
+    slack: max(0.85, min(1.2, 1 + 0.02 * (temp - reference))) * max(0.85, min(1.2, 1 + 0.6 * (h - 0.75))), // (art choice)
+    settle, alignment: clamp(comb / 4) + 12 * (salt - 0.02), tunnelShrink: 0.7 ** early, // (art choice)
   };
   return { st, mood };
 }
@@ -148,6 +177,19 @@ function reflectionPath() {
 }
 
 function makeOptics() {
+  const bead: Stop[] = [[0, silver, 0.17], [72, slate, 0.2], [87, silver, 0.26], [94, slate, 0.49],
+      [99, pearl, 0.77], [105, silver, 0.33], [118, slate, 0.14], [154, silver, 0]];
+  const fog: Stop[] = [[0, slate, 0.16], [53, silver, 0.12], [84, slate, 0.3], [98, silver, 0.46],
+      [114, slate, 0.22], [154, silver, 0]];
+  // Late rods overlap the last buds. Combine the same two additive
+  // profiles in one pass for small starch at that peak. The 32 focus
+  // intervals and fog falloff are (art choice). Cache once per module.
+  const scaled = (stops: Stop[], weight: number) =>
+    radial(...stops.map(([r, rgb, a]): Stop => [r, rgb, a * weight]));
+  const beadBlend = Array.from({ length: 33 }, (_, i) => {
+    const soft = i / 32;
+    return Skia.Shader.MakeBlend(BlendMode.Plus, scaled(bead, 1 - soft), scaled(fog, 0.79 * soft));
+  });
   const capsule = Skia.PathBuilder.Make();
   capsule.moveTo(-68, -87);
   capsule.cubicTo(-20, -92, 22, -77, 68, -86);
@@ -170,10 +212,7 @@ function makeOptics() {
     scar: radial([0, honey, 0.06], [64, honey, 0.11], [84, cream, 0.9], [97, honey, 0.34], [130, honey, 0]),
     starch: radial([0, slate, 0.21], [40, silver, 0.15], [72, slate, 0.16], [89, silver, 0.22], [95, slate, 0.38],
       [98, silver, 0.69], [100, pearl, 0.98], [102, silver, 0.42], [108, slate, 0.22], [125, silver, 0.04], [154, slate, 0]),
-    bead: radial([0, silver, 0.17], [72, slate, 0.2], [87, silver, 0.26], [94, slate, 0.49],
-      [99, pearl, 0.77], [105, silver, 0.33], [118, slate, 0.14], [154, silver, 0]),
-    fog: radial([0, slate, 0.16], [53, silver, 0.12], [84, slate, 0.3], [98, silver, 0.46],
-      [114, slate, 0.22], [154, silver, 0]),
+    bead: radial(...bead), fog: radial(...fog), beadBlend,
     rings: radial([0, pearl, 0.57], [4, silver, 0.13], [16, silver, 0], [23, pearl, 0.17], [26, slate, 0],
       [35, silver, 0.1], [38, slate, 0], [49, silver, 0.19], [52, silver, 0.04], [60, pearl, 0.23],
       [62, slate, 0.02], [74, silver, 0.18], [77, slate, 0.01], [84, silver, 0.15], [88, silver, 0]),
@@ -193,6 +232,7 @@ function makeOptics() {
     glass: linear(-100, 100, [0, pearl, 1], [0.16, silver, 0.18], [0.33, slate, 0], [0.66, slate, 0], [1, pearl, 0.93]),
     film: linear(-50, 900, [0, 0x231e28, 0.58], [0.28, 0x603d29, 0.25], [0.49, 0x48211b, 0.30],
       [0.74, 0x64321e, 0.25], [1, 0x241622, 0.56]),
+    bran: linear(0, 844, [0, 0x99501e, 1], [0.55, 0xe6923e, 1], [1, 0xad5623, 1]), // (art choice)
     fibre: linear(0, 844, [0, honey, 0.32], [0.4, 0xffbf6c, 0.67], [0.68, honey, 0.43], [1, cream, 0.49]),
     gas: linear(0, 844, [0, 0x01020b, 1], [0.5, 0x02030a, 1], [1, 0x01010a, 1]),
     rim: Skia.Shader.MakeLinearGradient(vec(0, 0), vec(38, 83),
@@ -363,25 +403,45 @@ function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: numb
   const lattice = partition(poses, grains, rods, settings, roll, variation);
   if (!lattice) return null;
   const crowd = colonies(lattice, poses, grains, settings.bacteria, seed ? roll : rand, bacteria);
+  // Extra throats need their own colony clearance. Cache only the last
+  // weak-flour variant and keep the original field for normal flour.
+  let weak: { merges: number; lattice: Omit<NonNullable<typeof lattice>, 'weaken'>; crowd: typeof crowd } | undefined;
+  function forStrength(merges: number) {
+    if (merges === 4) return null;
+    if (weak?.merges !== merges) {
+      const variant = lattice!.weaken(merges);
+      weak = { merges, lattice: variant,
+        crowd: colonies(variant, poses, grains, settings.bacteria, randomSource(seed), bacteria) };
+    }
+    return weak;
+  }
   const aspect = (h * 390) / (w * 844);
   return {
     w, h, flipX, flipY, vigour, bacteria, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
-    grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
+    forStrength, grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
     wave: { time: 0, phase: 0 }, settings, crowd,
   };
 }
 
 export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState, mood: ScopeMood) {
-  const vigour = field.vigour * mood.vigour;
+  const variant = field.forStrength(mood.merges);
+  const lattice = variant?.lattice ?? field.lattice;
+  const crowd = variant?.crowd ?? field.crowd;
+  // Seed density already lives in the colony paths (art choice).
+  const limit = (x: number) => max(0.5, min(1.8, x));
+  const warmth = limit(field.bacteria * mood.bacteria) / field.bacteria;
+  const vigour = limit(field.vigour * mood.vigour * mood.starter);
+  const yeastCount = (3.45 + 4 * st.microbeActivity + 4 * st.fermentation) * mood.starter;
   // Blend the late and warm cohorts as whole paths (art choice).
   const population = new Float32Array([
     0.48 + 0.52 * max(st.microbeActivity, st.acidity),
     0.32 + 0.68 * fade(st.microbeActivity * 0.62 + st.acidity),
-    fade((st.acidity - 0.08) / 0.8) * clamp((mood.bacteria - 0.6) / 0.4),
-    clamp((mood.bacteria - 1) / 0.6) * max(st.acidity, st.microbeActivity),
+    fade((st.acidity - 0.08) / 0.8) * clamp((warmth - 0.6) / 0.4),
+    clamp((warmth - 1) / 0.6) * max(st.acidity, st.microbeActivity, mood.starter - 1),
   ]);
-  return { ...field, vigour, population, warmth: mood.bacteria,
-    foam: inflate(field.lattice, st, field.settings, mood) };
+  return { ...field, lattice, crowd, vigour, yeastCount, population, warmth,
+    combineStarch: st.fermentation >= 0.90 && st.fermentation < 0.99, // (art choice)
+    foam: inflate(lattice, st, field.settings, mood) };
 }
 export type Scope = ReturnType<typeof layoutScope>;
 
@@ -467,6 +527,7 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     c.drawPath(g.fibres, ink(o, o.fibre, f.fibreAlpha));
     c.restore();
   }
+  if (f.bran) c.drawPath(f.bran, ink(o, o.bran, 0.93, true)); // (art choice)
   // All fibres go underneath all cavities. Reuse the exact same motion for
   // the fill, its thin refractive rim and the travelling light on the rim.
   const pen = o.paint;
@@ -475,13 +536,13 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     stretch(c, g);
     c.drawPath(g.cells, ink(o, o.gas, 1, true));
     pen.setStyle(PaintStyle.Stroke);
-    pen.setStrokeWidth(s.settings.walls ? 15 : 12);
+    pen.setStrokeWidth(f.wallWidth);
     c.drawPath(g.cells, ink(o, o.fringe, s.settings.walls ? 0.076 : 0.046));
     pen.setStrokeWidth(6);
     c.drawPath(g.cells, ink(o, o.fringe, 0.10 * shimmer));
     pen.setStrokeWidth(2.7);
     c.drawPath(g.cells, ink(o, o.fringe, 0.32 * shimmer));
-    pen.setStrokeWidth(1.18);
+    pen.setStrokeWidth(f.rimWidth);
     c.drawPath(g.cells, ink(o, o.rim, shimmer));
     pen.setStyle(PaintStyle.Fill);
     // Slide just the tapered reflections along the lit shoulder's tangent.
@@ -510,6 +571,11 @@ function drawStarch(c: SkCanvas, s: Scope, st: DoughState, t: number) {
       c.drawPath(s.dust, ink(o, o.fog, 0.39));
       c.restore();
     }
+    if (!large && s.combineStarch && soft > 0.04 && sharp > 0.04) {
+      c.drawCircle(0, 0, 154, ink(o, o.beadBlend[Math.round(soft * (o.beadBlend.length - 1))], a));
+      c.restore();
+      continue;
+    }
     if (soft > 0.04) c.drawCircle(0, 0, 154, ink(o, o.fog, a * soft * 0.79));
     if (sharp > 0.04) {
       c.drawCircle(0, 0, 154, ink(o, large ? o.starch : o.bead, a * sharp));
@@ -535,7 +601,7 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const spent = (1 - fade((st.sugarAvail - 0.15) * 4)) * (1 - m);
   for (let i = 0; i < s.yeast.length; i++) {
     // Brightness and plumpness share the starter and dial response (art choice).
-    const a = fade(3.45 + 4 * m + 4 * f - i) * min(1, (0.82 + 0.18 * m) * s.vigour);
+    const a = fade(s.yeastCount - i) * min(1, (0.82 + 0.18 * m) * s.vigour);
     if (a < 0.01) continue;
     const cell = s.yeast[i], b = cell.pose;
     const soft = place(c, s, b, t, 40 + i, 0.52), detail = a * (1 - soft);

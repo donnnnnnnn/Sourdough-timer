@@ -1755,9 +1755,9 @@ export function SkiaFermentationScene({
   // Keep the same seeds across progress steps. Only the combined foam
   // paths change with the dough state, outside both picture recorders.
   const real = flags.real;
-  const field = useMemo(() => flags.scope ? buildScope(W, H, {
-    sizeSpread: real, bacteria: real, rodMotion: real, walls: real,
-  }, recipe.seed) : null, [flags.scope, real, W, H, recipe.seed]);
+  const field = useMemo(() => flags.scope ? buildScope(W, H, real ? {
+    sizeSpread: true, bacteria: true, rodMotion: true, walls: true,
+  } : undefined, recipe.seed) : null, [flags.scope, real, W, H, recipe.seed]);
   const layout = useMemo(() => field && mood ? { scope: layoutScope(field, st, mood) } : buildLayout(st, W, H),
     [field, st, mood, W, H]);
 

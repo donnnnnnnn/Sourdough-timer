@@ -475,6 +475,18 @@ hitch/s and JS work on the Pixel 9 at the same pane rate.
   picture. Reduce Motion uses the existing 7.5 s still. With scope off,
   all original scene chips work as before.
 
+### Scope performance and the `bake` chip (December 2026)
+
+Measured in CanvasKit: recording a scope frame costs under 1 ms of JS, but
+Skia then spends 40–50 ms of CPU turning the fibre fills, the background
+rod strokes and the stacked wall strokes into coverage masks, on every
+frame. No blur is involved; large anti-aliased paths take the same slow
+route. The **bake** chip (off by default, `components/scopeBake.ts`) caches
+those masks per layout and cuts that CPU work 4–5×. It is not
+pixel-identical (mean change about 1/255) and not yet checked on the
+Pixel 9. Numbers, pixel diffs and the phone checklist are in
+[perf-pass-fable.md](animation-ideas/scope/perf-pass-fable.md).
+
 ### CanvasKit check
 
 Run `node tools/scope-check.cjs --sweep` from the repository root.

@@ -745,14 +745,21 @@ export default function HomeScreen() {
   const bulkFraction = isActive ? Math.min(1, elapsedMs / (targetDurationMinutes * 60000)) : 0;
   const timerColor = lerpColor('#F2E8DC', '#E8A33D', bulkFraction);
   const scopeBake = useMemo(() => {
-    if (bulkStartTimestamp === null || targetDurationMinutes <= 0) return undefined;
+    // Before bulk starts, still pass the kitchen temperature and dough details,
+    // so the scene answers the planning sliders (seed 0 = the default field).
+    if (bulkStartTimestamp === null || targetDurationMinutes <= 0) {
+      return { seed: 0, tempF: doughTempF, foldsAt: [], riseMarks: [], ...doughDetails };
+    }
     return {
       seed: bulkStartTimestamp,
       tempF: doughTempF,
       foldsAt: foldTimestamps.map(ts => (ts - bulkStartTimestamp) / (60000 * targetDurationMinutes)),
       riseMarks: riseMarks.map(m => ({ at: m.atMinutes / targetDurationMinutes, pct: m.pct })),
+      // Dough details shape the scene's character only (crumb, strands,
+      // microbes). Their effect on speed is already in the planned time.
+      ...doughDetails,
     };
-  }, [bulkStartTimestamp, doughTempF, foldTimestamps, riseMarks, targetDurationMinutes]);
+  }, [bulkStartTimestamp, doughTempF, foldTimestamps, riseMarks, targetDurationMinutes, doughDetails]);
   // Uncapped fraction for the scene/journey, so overproofing keeps visibly
   // progressing (and is correctly labeled) past the planned target.
   const sceneFraction = isActive ? elapsedMs / (targetDurationMinutes * 60000) : 0;

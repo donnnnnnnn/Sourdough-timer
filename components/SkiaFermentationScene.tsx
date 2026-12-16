@@ -1731,7 +1731,9 @@ export function SkiaFermentationScene({
   // so input changes and half-percent boundaries are the only triggers.
   const liveScope = flags.scope && mode === 'bulk' && demo === null;
   const modelStep = liveScope ? 0 : sceneProgress(mode, fraction, flags.scope, demo);
-  const recipe = liveScope ? bake : DEFAULT_BAKE;
+  // The sim chip and the idle screen use the baker's bake too, so dough
+  // details and temperature show while planning or testing a stage.
+  const recipe = flags.scope && bake ? bake : DEFAULT_BAKE;
   // Include a just-recorded observation even if rounding the clock down.
   const planStep = liveScope ? Math.max(Math.round(fraction * 200) / 200,
     recipe.foldsAt[recipe.foldsAt.length - 1] ?? 0,

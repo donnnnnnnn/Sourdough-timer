@@ -114,6 +114,9 @@ input[type=range]{width:100%;accent-color:var(--amber);height:36px}
     <input id="salt" type="range" min="10" max="30" step="1" value="20" aria-label="Salt, tenths of a percent">
     <div class="seg" style="margin-top:12px"><button id="typical">Reset to typical</button></div>
 
+    <h2 class="sub">Speed test</h2>
+    <div class="seg"><button id="bake" aria-pressed="false">Cached layers: off</button><button id="showb" aria-pressed="true">Before phone: drawn</button></div>
+    <p class="note">Off is today's drawing. On, the After phone draws the gluten fibres, the background bacteria and the wide wall glow from stored masks, which the app can also do (perf flag "bake"). It should look the same and cost less per frame. The Before phone always draws the old way, so pause it to see the After phone at its own speed.</p>
     <div id="perf">—</div>
     <p class="note">Browser smoothness doesn't predict the phone: the phone check still decides that. Glass panels and buttons aren't drawn here.</p>
     <p class="note"><a href="#glossary" style="color:var(--amber)">What am I looking at? See the glossary below.</a></p>
@@ -282,12 +285,37 @@ input[type=range]{width:100%;accent-color:var(--amber);height:36px}
     };
     // ?only=after draws just the After phone; ?cards=0 skips the glossary cards.
     const params = new URLSearchParams(location.search);
-    const onlyAfter = params.get('only') === 'after', noCards = params.get('cards') === '0';
+    let onlyAfter = params.get('only') === 'after';
+    const noCards = params.get('cards') === '0';
+    const showB = $('showb');
+    const syncB = () => { showB.setAttribute('aria-pressed', String(!onlyAfter)); showB.textContent = 'Before phone: ' + (onlyAfter ? 'paused' : 'drawn'); dirty = true; };
+    showB.addEventListener('click', () => { onlyAfter = !onlyAfter; syncB(); });
+    syncB();
+    // Draw only what is on screen: a phone or card scrolled out of view costs nothing.
+    const onScreen = new Map();
+    const watcher = 'IntersectionObserver' in window ? new IntersectionObserver(list => { for (const e of list) onScreen.set(e.target, e.isIntersecting); dirty = true; }, { rootMargin: '80px' }) : null;
+    const watch = (el) => { if (watcher && el) watcher.observe(el); return el; };
+    const visible = (el) => !el || onScreen.get(el) !== false;
+    const phoneB = watch($('sb').parentElement), phoneA = watch($('sa').parentElement);
     const surfB = makeSurf('cb'), surfA = makeSurf('ca');
     if (!surfB || !surfA) { show('sb', 'This browser could not create a drawing surface.'); return; }
     show('sb', ''); show('sa', '');
 
     // Before: review 8. After: review 9. Same API: seeded field + scopeDough mood.
+    // Cached layers (After only). ?bake=1 starts with it on. A software canvas draws masks slowly, so it stays off there.
+    const bakeBtn = $('bake');
+    let bakeOn = params.get('bake') === '1' && !!S.bake && !software;
+    const applyBake = () => {
+      globalThis.__scopeDpr = dpr;
+      S.setPerfFlags({ scope: true, bake: bakeOn });
+      bakeBtn.setAttribute('aria-pressed', String(bakeOn));
+      bakeBtn.textContent = 'Cached layers: ' + (bakeOn ? 'on' : 'off');
+      dirty = true;
+    };
+    if (!S.bake || software) { bakeBtn.disabled = true; bakeBtn.textContent = 'Cached layers: not available here'; }
+    else bakeBtn.addEventListener('click', () => { bakeOn = !bakeOn; applyBake(); });
+    applyBake();
+
     const B = { field: null, fkey: '', key: '', st: null, layout: null, q: 0, cache: { pic: null, frame: 0 } };
     const A = { field: null, fkey: '', key: '', st: null, mood: null, layout: null, q: 0, cache: { pic: null, frame: 0 } };
     let t = 0, last = performance.now(), frames = 0, workB = 0, workA = 0, tick = last;
@@ -350,7 +378,7 @@ input[type=range]{width:100%;accent-color:var(--amber);height:36px}
       let s2 = null;
       try { s2 = CK.MakeWebGLCanvasSurface(el); } catch (e) { s2 = null; }
       if (!s2) { const sw = el.cloneNode(); el.replaceWith(sw); try { s2 = CK.MakeSWCanvasSurface(sw); } catch (e) { s2 = null; } }
-      return { def, surf: s2, iso: null, isoKey: '' };
+      return { def, surf: s2, iso: null, isoKey: '', box: watch($('cards').children[i]) };
     });
     function cardDraw(cd, c, st) {
       const def = cd.def, sc = A.layout.scope, fld = A.field;
@@ -384,7 +412,7 @@ input[type=range]{width:100%;accent-color:var(--amber);height:36px}
     }
     function drawCards() {
       for (const cd of cards) {
-        if (!cd.surf) continue;
+        if (!cd.surf || !visible(cd.box)) continue;
         const z = CS / cd.def.win, ctr = cardCenter(cd.def);
         const pic = S.createPicture(c => {
           c.translate(CS / 2, CS / 2); c.scale(z, z); c.translate(-ctr[0], -ctr[1]);
@@ -403,14 +431,14 @@ input[type=range]{width:100%;accent-color:var(--amber);height:36px}
       if (ui.playing || dirty) {
         dirty = false;
         rebuild();
-        if (!onlyAfter) workB += paint(SB, B, surfB);
-        workA += paint(S, A, surfA);
+        if (!onlyAfter && visible(phoneB)) workB += paint(SB, B, surfB);
+        if (visible(phoneA)) workA += paint(S, A, surfA);
         frames++;
         if (!noCards && (cardTick++ % 3) === 0) { try { drawCards(); } catch (err) { console.error(err); } }
       }
       if (now - tick > 1000) {
-        perf.textContent = frames ? `${frames} fps in this browser (${software ? 'software drawing, no GPU' : 'GPU'}) · Before ${(workB / frames).toFixed(1)} ms, After ${(workA / frames).toFixed(1)} ms per frame` : 'Paused';
-        window.__perf = { fps: frames, before: workB / Math.max(1, frames), after: workA / Math.max(1, frames), software };
+        perf.textContent = frames ? `${frames} fps in this browser (${software ? 'software drawing, no GPU' : 'GPU'}) · Before ${(workB / frames).toFixed(1)} ms, After ${(workA / frames).toFixed(1)} ms per frame${bakeOn ? ' · cached layers ' + S.bake.scopeBakeStatus(A.layout.scope) : ''}` : 'Paused';
+        window.__perf = { fps: frames, before: workB / Math.max(1, frames), after: workA / Math.max(1, frames), software, bake: bakeOn ? S.bake.scopeBakeStatus(A.layout.scope) : 'off' };
         frames = 0; workB = 0; workA = 0; tick = now;
       }
       requestAnimationFrame(frame);

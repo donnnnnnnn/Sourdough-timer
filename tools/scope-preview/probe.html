@@ -39,10 +39,10 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
         const a = performance.now(); let ticks = 0, worst = 0;
         while (S.bake.scopeBakeStatus(scope) !== 'on' && ticks < 400) {
           const b = performance.now();
-          S.createPicture(c => S.drawScopeSlow(c, scope, r.st, 0)).ref.delete();
+          S.bake.tendScopeBake(scope);
           worst = Math.max(worst, performance.now() - b); ticks++;
         }
-        X.bake = { status: S.bake.scopeBakeStatus(scope), ticks, totalMs: performance.now() - a, worstTickMs: worst };
+        X.bake = { size: S.bake.scopeBakeSize(), status: S.bake.scopeBakeStatus(scope), ticks, totalMs: performance.now() - a, worstTickMs: worst };
       }
     }
     return X;
@@ -146,6 +146,10 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
           }, snap.getBounds(), stroke ? width / 2 : 0);
           recs.get(label).verbs += snap.toCmds().length;
           if (snap !== builder) snap.delete();
+        },
+        drawRect(rect, paint) {
+          const p = paint.ref.copy(), r = Array.from(rect.ref || rect);
+          into(`${layer} cached mask`, c => c.drawRect(r, p), r);
         },
         drawCircle(x, y, r, paint) {
           const p = paint.ref.copy();

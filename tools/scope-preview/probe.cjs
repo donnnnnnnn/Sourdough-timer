@@ -33,7 +33,7 @@ const STILLS = [
       console.log(`\n${Math.round(plan * 100)}% of plan (${bundle}, ${dpr}x)   software ms   webgl ms   of which Skia CPU (flush)`);
       for (const [k, v] of Object.entries(r)) {
         if (k === 'empty') continue;
-        if (k === 'bake') { console.log(`  mask cache: ${v.status} after ${v.ticks} ticks, ${v.totalMs.toFixed(0)} ms in all, worst tick ${v.worstTickMs.toFixed(1)} ms`); continue; }
+        if (k === 'bake') { console.log(`  mask cache: ${v.status} after ${v.ticks} frames, ${v.totalMs.toFixed(0)} ms in all, worst frame ${v.worstTickMs.toFixed(1)} ms; ${v.size.masks} masks, ${(v.size.bytes / 1048576).toFixed(1)} MB`); continue; }
         const sub = k === 'recordJs' ? { sw: 0, gl: 0 } : base;
         console.log(`  ${k.padEnd(14)} ${(v.sw - sub.sw).toFixed(1).padStart(8)} ${(v.gl - sub.gl).toFixed(1).padStart(10)} ${k === 'recordJs' ? '' : (v.glFlush - sub.glFlush).toFixed(1).padStart(10)}`);
       }

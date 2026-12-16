@@ -458,7 +458,10 @@ export default function HomeScreen() {
   }, [measureContentTop]);
 
   // Coach: suggested bulk time from kitchen temp + the user's own history.
-  const suggestion = useMemo(() => suggestBulk(doughTempF, bakeLogs, tempUnit), [doughTempF, bakeLogs, tempUnit]);
+  const suggestion = useMemo(
+    () => suggestBulk(doughTempF, bakeLogs, tempUnit, doughDetails),
+    [doughTempF, bakeLogs, tempUnit, doughDetails],
+  );
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const endNotificationId = useRef<string | null>(null);
 

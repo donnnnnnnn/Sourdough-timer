@@ -29,7 +29,7 @@ interface Props {
 const wholePct = (v: number) => `${v}%`;
 const tenthsPct = (v: number) => `${(v / 10).toFixed(1)}%`;
 
-function Row({ label, hint, value, children }: { label: string; hint: string; value: string; children: React.ReactNode }) {
+function Row({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
   return (
     <View style={{ marginTop: 14 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -38,9 +38,6 @@ function Row({ label, hint, value, children }: { label: string; hint: string; va
           {value}
         </AppText>
       </View>
-      <AppText role="caption" color={C.textMuted} style={{ marginTop: 2 }}>
-        {hint}
-      </AppText>
       {children}
     </View>
   );
@@ -73,14 +70,8 @@ export function DoughDetailsSection({ value, onChange, onReset }: Props) {
 
       {open && (
         <View>
-          <AppText role="caption" color={C.textMuted} style={{ marginTop: 10 }}>
-            Baker’s percentages: each is a share of the total flour weight. These shape how the dough looks under the
-            microscope, not the timer.
-          </AppText>
-
           <Row
             label="Hydration"
-            hint="Wetter dough opens a bigger, more irregular crumb."
             value={wholePct(Math.round(value.hydration * 100))}>
             <Ruler
               value={Math.round(value.hydration * 100)}
@@ -94,7 +85,6 @@ export function DoughDetailsSection({ value, onChange, onReset }: Props) {
 
           <Row
             label="Starter"
-            hint="More starter brings more yeast and bacteria from the start."
             value={wholePct(Math.round(value.inoculation * 100))}>
             <Ruler
               value={Math.round(value.inoculation * 100)}
@@ -108,7 +98,6 @@ export function DoughDetailsSection({ value, onChange, onReset }: Props) {
 
           <Row
             label="Flour protein"
-            hint="Stronger flour holds gas longer. Check the bag’s nutrition label."
             value={tenthsPct(protein)}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
               {FLOUR_PRESETS.map((f) => (
@@ -134,7 +123,6 @@ export function DoughDetailsSection({ value, onChange, onReset }: Props) {
 
           <Row
             label="Whole grain"
-            hint="Bran cuts through gluten and feeds the microbes."
             value={wholePct(Math.round(value.wholeGrain * 100))}>
             <Ruler
               value={Math.round(value.wholeGrain * 100)}
@@ -148,7 +136,6 @@ export function DoughDetailsSection({ value, onChange, onReset }: Props) {
 
           <Row
             label="Salt"
-            hint="Salt tightens gluten and slows the microbes."
             value={tenthsPct(Math.round(value.salt * 1000))}>
             <Ruler
               value={Math.round(value.salt * 1000)}

@@ -1,4 +1,11 @@
 import type { BakeLog } from '@/store/useBakeStore';
+import {
+  TYPICAL_DOUGH,
+  adjustForDough,
+  doughReasons,
+  typicalEquivalent,
+  type DoughDetails,
+} from '@/lib/doughDetails';
 
 /**
  * Estimates dough rise % from how far through bulk fermentation we are.
@@ -103,23 +110,45 @@ function median(sorted: number[]): number {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+/** How much longer (>1) or shorter (<1) bulk takes at tempF than at 78°F. */
+function tempFactorAt(tempF: number): number {
+  return Math.pow(2, (BASELINE_TEMP_F - tempF) / DOUBLING_DELTA_F);
+}
+
 /**
- * Suggest a bulk duration from the kitchen temperature and what the user's
- * own logged bakes turned out like. Priority: their history of good bakes
- * beats the generic baseline; their most recent miss nudges the number.
+ * A logged bake's bulk time translated to "typical dough at 78°F", so bakes
+ * made at different temperatures or with different formulas can be compared.
+ * Bakes logged before temperature/dough details were saved are read as 78°F
+ * and typical dough, which is what the timer assumed for them before.
  */
-export function suggestBulk(tempF: number, logs: BakeLog[], unit: 'F' | 'C' = 'F'): BulkSuggestion {
-  const proper = logs
-    .filter((l) => l.diagnosis === 'properly_fermented')
-    .map((l) => l.bulkDurationMinutes)
-    .sort((a, b) => a - b);
+function toTypicalAt78(log: { bulkDurationMinutes: number; doughTempF?: number; doughDetails?: DoughDetails }): number {
+  const at78 = log.bulkDurationMinutes / tempFactorAt(log.doughTempF ?? BASELINE_TEMP_F);
+  return Math.max(30, typicalEquivalent(at78, log.doughDetails ?? TYPICAL_DOUGH));
+}
+
+/**
+ * Suggest a bulk duration from the kitchen temperature, the dough's formula
+ * and what the user's own logged bakes turned out like. Priority: their
+ * history of good bakes beats the generic baseline; their most recent miss
+ * nudges the number. Everything is worked out for a typical dough at 78°F,
+ * then adjusted for this dough (lib/doughDetails.ts) and this temperature.
+ */
+export function suggestBulk(
+  tempF: number,
+  logs: BakeLog[],
+  unit: 'F' | 'C' = 'F',
+  details: DoughDetails = TYPICAL_DOUGH,
+): BulkSuggestion {
+  const properLogs = logs.filter((l) => l.diagnosis === 'properly_fermented');
+  const proper = properLogs.map(toTypicalAt78).sort((a, b) => a - b);
 
   let base = proper.length > 0 ? median(proper) : BASELINE_MINUTES;
-  let reasonParts: string[] = [];
+  const reasonParts: string[] = [];
 
   if (proper.length > 0) {
+    const actual = properLogs.map((l) => l.bulkDurationMinutes).sort((a, b) => a - b);
     reasonParts.push(
-      `your ${proper.length} dialed-in bake${proper.length !== 1 ? 's' : ''} averaged ~${Math.round(base / 60 * 10) / 10}h`,
+      `your ${proper.length} dialed-in bake${proper.length !== 1 ? 's' : ''} averaged ~${Math.round(median(actual) / 60 * 10) / 10}h`,
     );
   }
 
@@ -127,29 +156,32 @@ export function suggestBulk(tempF: number, logs: BakeLog[], unit: 'F' | 'C' = 'F
   // the suggestion away from that miss.
   const last = logs[0];
   if (last) {
+    const lastBase = toTypicalAt78(last);
     if (last.diagnosis === 'under_fermented') {
-      base = Math.max(base, last.bulkDurationMinutes * 1.15);
+      base = Math.max(base, lastBase * 1.15);
       reasonParts.push('last bake was under-fermented, so going longer');
     } else if (last.diagnosis === 'slightly_under') {
-      base = Math.max(base, last.bulkDurationMinutes * 1.08);
+      base = Math.max(base, lastBase * 1.08);
       reasonParts.push('last bake was a touch under, nudging longer');
     } else if (last.diagnosis === 'over_fermented') {
-      base = Math.min(base, last.bulkDurationMinutes * 0.85);
+      base = Math.min(base, lastBase * 0.85);
       reasonParts.push('last bake was over-fermented, so pulling back');
     } else if (last.diagnosis === 'slightly_over') {
-      base = Math.min(base, last.bulkDurationMinutes * 0.93);
+      base = Math.min(base, lastBase * 0.93);
       reasonParts.push('last bake was a touch over, nudging shorter');
     }
   }
 
-  const tempFactor = Math.pow(2, (BASELINE_TEMP_F - tempF) / DOUBLING_DELTA_F);
+  reasonParts.push(...doughReasons(details));
+
+  const tempFactor = tempFactorAt(tempF);
   if (tempF <= BASELINE_TEMP_F - 3) {
     reasonParts.push(`${formatTemp(tempF, unit)} kitchen ferments slower`);
   } else if (tempF >= BASELINE_TEMP_F + 3) {
     reasonParts.push(`${formatTemp(tempF, unit)} kitchen ferments faster`);
   }
 
-  const raw = base * tempFactor;
+  const raw = adjustForDough(base, details) * tempFactor;
   const minutes = Math.min(720, Math.max(60, Math.round(raw / 15) * 15));
 
   const reason =

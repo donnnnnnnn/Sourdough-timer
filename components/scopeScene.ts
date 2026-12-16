@@ -183,11 +183,15 @@ const chains = [
   [32, 220, -62, 2, 0.14], [139, 659, 95, 2, -0.12], [51, 585, 107, 3, 0.22],
 ];
 
-function randomSource() {
-  let seed = 3049;
+function randomSource(timestamp = 0) {
+  // Mix both halves of millisecond timestamps, including consecutive starts.
+  let seed = (timestamp | 0) ^ Math.imul(floor(timestamp / 4294967296), 0x9e3779b1);
+  seed = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b);
+  seed = 3049 ^ seed ^ (seed >>> 16);
   return () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 
+// Fastest sampling is 6.5 Hz, so even the shortest walk lasts over 157 s.
 // Interpolate a looping, mean-reverting walk. Time sampling keeps the fast
 // and slow pictures in sync even after a missed tick or Reduce Motion.
 function walkTable(rand: () => number) {
@@ -235,11 +239,32 @@ function point(row: number[]) {
   const [x, y, r, ratio, angle, z] = row;
   return new Float32Array([x, y, r * (1 + 0.16 * z), ratio, angle, z]);
 }
-export function buildScope(w: number, h: number, settings = getScopeRealism()) {
+export function buildScope(w: number, h: number, settings = getScopeRealism(), seed = 0) {
+  // Retry with a prime stride. After eight misses use the checked anchors
+  // while preserving the starter, reflections and crowd for this bake.
+  for (let attempt = 0; ; attempt++) {
+    const candidate = seed + attempt * 104729;
+    const field = buildCandidate(w, h, settings, candidate, attempt < 8 && seed !== 0 ? 8 : 0);
+    if (field) return { ...field, attempt };
+  }
+}
+
+function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: number, variation: number) {
+  const roll = randomSource(seed);
+  const flipX = seed && roll() < 0.5 ? -1 : 1;
+  const flipY = seed && roll() < 0.5 ? -1 : 1;
+  const bacteria = seed ? 0.85 + 0.30 * roll() : 1;
+  const vigour = seed ? 0.9 + 0.2 * roll() : 1;
+  function scatter(p: Float32Array) {
+    p[0] += variation * (roll() - 0.5);
+    p[1] += variation * (roll() - 0.5);
+    return p;
+  }
   const rand = randomSource();
   optics ??= makeOptics();
   const grains = lenses.map(point);
   for (const [x, y, r] of beads) grains.push(point([x, y, r, 0.93, rand() * 180, rand() * 2 - 1]));
+  grains.forEach(scatter);
   const yeast = cells.map(row => {
     const dots = new Float32Array(9);
     for (let j = 0; j < dots.length; j += 3) {
@@ -248,7 +273,7 @@ export function buildScope(w: number, h: number, settings = getScopeRealism()) {
       dots[j + 1] = sin(theta) * (58 + rand() * 23);
       dots[j + 2] = 0.12 + rand() * 0.16;
     }
-    return { pose: point(row), dots, fine: texture(rand) };
+    return { pose: scatter(point(row)), dots, fine: texture(rand) };
   });
   // A lens catches the same light on its rim and surface specks.
   const highlights = reflectionPath(), walk = walkTable(rand);
@@ -261,14 +286,15 @@ export function buildScope(w: number, h: number, settings = getScopeRealism()) {
       radii[j] = pose[2] * (0.8 + 0.4 * rand());
       halfLength += radii[j] * 1.06;
     }
-    return { pose, radii, halfLength };
+    return { pose: scatter(pose), radii, halfLength };
   });
   const poses = yeast.map(cell => cell.pose);
-  const lattice = partition(poses, grains, rods, settings);
-  const crowd = colonies(lattice, poses, grains, settings.bacteria, rand);
+  const lattice = partition(poses, grains, rods, settings, roll, variation);
+  if (!lattice) return null;
+  const crowd = colonies(lattice, poses, grains, settings.bacteria, seed ? roll : rand, bacteria);
   const aspect = (h * 390) / (w * 844);
   return {
-    w, h, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
+    w, h, flipX, flipY, vigour, bacteria, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
     grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
     wave: { time: 0, phase: 0 }, settings, crowd,
   };
@@ -323,7 +349,7 @@ function stage(c: SkCanvas, s: Scope, t: number) {
   c.scale(s.w / 390, s.h / 844);
   const breath = 0.005 * noise(s.walk, 725 + t * 0.47);
   c.translate(195 + driftX(s, t), 422 + driftY(s, t));
-  c.scale(1 + breath, 1 - breath * 0.7);
+  c.scale(s.flipX * (1 + breath), s.flipY * (1 - breath * 0.7));
   c.translate(-195, -422);
 }
 
@@ -437,7 +463,7 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
     if (a < 0.01) continue;
     const cell = s.yeast[i], b = cell.pose;
     const soft = place(c, s, b, t, 40 + i, 0.52), detail = a * (1 - soft);
-    const radius = b[2] * (0.86 + 0.14 * m - 0.14 * spent + 0.012 * noise(s.walk, 27 * i + t * 0.64));
+    const radius = b[2] * (0.86 + 0.14 * m * s.vigour - 0.14 * spent + 0.012 * noise(s.walk, 27 * i + t * 0.64));
     c.scale(radius / 100, radius / 100 * b[3]);
     wall(c, o, a, soft);
     if (detail > 0.055) {
@@ -454,7 +480,7 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
       }
     }
     if (i < 4) {
-      const bud = fade((m - i * 0.18 - spent) * 2) * fade((0.99 - f - i * 0.014) * 9);
+      const bud = fade((m * s.vigour - i * 0.18 - spent) * 2) * fade((0.99 - f - i * 0.014) * 9);
       if (bud > 0.03) {
         const r = (0.3 + 0.35 * (0.5 + 0.5 * cos(i * 2.2 + f * 6))) * sqrt(bud);
         const pinch = fade((f - 0.62) * 4);
@@ -484,7 +510,8 @@ function drawCrowd(c: SkCanvas, s: Scope, t: number) {
     if (a <= 0) continue;
     const path = s.crowd[i].path;
     c.save();
-    c.translate(drift * sin(t * 0.91 + 3 * i), drift * cos(t * 0.71 + 5 * i));
+    c.translate(drift * Math.tanh(noise(s.walk, t * 0.91 + 31 * i)),
+      drift * Math.tanh(noise(s.walk, t * 0.71 + 59 * i)));
     // Broad scattered light in the distance, a narrower edge and
     // a brighter core at mid-depth. Five strokes at full population.
     if (i < 2) {

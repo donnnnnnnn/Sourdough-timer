@@ -91,11 +91,13 @@ function checkExtremes(C, scope, specimen, progress, bodies) {
   assert(nearest < 255 && margin > 0, 'invalid specimen clearance at ' + progress);
   paint.delete();
   surface.dispose();
+  return margin;
 }
 
 // Check the actual draw transforms, including jitter, buds and swimming.
 // Undo the common stage transform to sample in the gas path's coordinates.
-function checkPlacement(C, scope, field, dough) {
+function checkPlacement(C, scope, field, dough, seeded = false) {
+  let worst = Infinity;
   const surface = C.MakeSurface(W, H), c = surface.getCanvas(), M = C.Matrix;
   const coverage = C.MakeSurface(maskWidth, maskHeight), mask = coverage.getCanvas();
   const paint = new C.Paint();
@@ -132,6 +134,7 @@ function checkPlacement(C, scope, field, dough) {
       if (radius === 220) mask.drawPath(field.optics.capsule, paint);
       else mask.drawCircle(0, 0, 100, paint);
       mask.restore();
+      if (seeded) { checks++; return; }
       for (const { cells } of groups) {
         const matrix = M.multiply(transforms.get(cells), body);
         const mapped = M.mapPoints(matrix, points.slice());
@@ -150,14 +153,14 @@ function checkPlacement(C, scope, field, dough) {
       assert(mate < 0 || group.indices.includes(mate), 'tear spans patches');
     }
   }
-  for (const progress of [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1]) {
+  for (const progress of seeded ? [0.56, 1] : [0.14, 0.28, 0.39, 0.475, 0.56, 0.63, 0.70, 0.74, 0.85, 0.87, 0.97, 1]) {
     mask.clear(C.TRANSPARENT);
     const st = dough.computeDoughState(progress, dough.DEFAULT_INPUTS, []);
     const specimen = scope.layoutScope(field, st);
     groups = specimen.foam.groups;
     transforms.clear();
     let initial;
-    for (let frame = 0; frame < 480; frame++) {
+    for (let frame = 0; frame < (seeded ? 24 : 480); frame++) {
       scope.drawScopeSlow(probe, specimen, st, frame / 5);
       scope.drawScopeFast(probe, specimen, st, frame / 5, 1);
       if (!frame) initial = [...transforms.values()];
@@ -179,13 +182,14 @@ function checkPlacement(C, scope, field, dough) {
       mask.drawPath(path, paint);
     }
     paint.setStyle(C.PaintStyle.Fill);
-    checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask));
+    worst = Math.min(worst, checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask)));
   }
   paint.delete();
   coverage.dispose();
   surface.dispose();
   assert(checks > 0);
   console.log('Checked specimen placement on', checks, 'draws');
+  return worst;
 }
 
 async function run() {
@@ -291,6 +295,21 @@ async function run() {
     assert.equal(scene.sceneProgress('bulk', f, true, 0.85), 0.85);
   }
 
+  if (process.argv.includes('--seeds')) {
+    let first = 0, worst = Infinity;
+    for (let seed = 1; seed <= 50; seed++) {
+      for (const settings of [beautiful, realistic]) {
+        const candidate = scope.buildScope(W, H, settings, seed);
+        console.log('seed', seed, 'real', settings.walls, 'retries', candidate.attempt);
+        if (settings === beautiful && !candidate.attempt) first++;
+        assert(candidate.attempt < 8);
+        worst = Math.min(worst, checkPlacement(C, scope, candidate, dough, true));
+        checkScrub(candidate);
+      }
+    }
+    console.log('50 seeds, first pass', first, 'worst clearance', worst);
+    return;
+  }
   if (write) fs.mkdirSync(dir, { recursive: true });
   function checkStill(file, bytes) {
     if (write) fs.writeFileSync(file, bytes);
@@ -403,8 +422,12 @@ async function run() {
       assert(filmAlpha >= 0.7 && filmAlpha <= 1);
       if (step === 112) assert(amplitude > 0.05 && gloss === 1);
       if (step === 200) assert(amplitude < 0.04 && gloss < 0.8);
-      const cmds = groups.flatMap(g => [g.cells.toCmds(), g.fibres.toCmds(), g.light.toCmds()]);
-      assert(cmds.every(path => path.every(Number.isFinite)));
+      const cmds = groups.flatMap(g => [g.cells, g.fibres, g.light].map(path => {
+        const a = Float32Array.from(path.toCmds());
+        assert(a.every(Number.isFinite));
+        return Buffer.from(a.buffer);
+      }));
+
       for (const { x, y } of field.lattice.cells) {
         assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);
       }

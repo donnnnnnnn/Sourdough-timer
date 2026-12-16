@@ -789,3 +789,15 @@ rim light at 115%. The first pair pulls toward its shared bisector before
 opening. At 25–70% the three long axes span 2–3 neighbouring cell widths.
 All changes reuse the existing layout paths and draw passes. Review 6 stills
 use 390 × 844 in docs/animation-ideas/scope/review-6.
+
+### Scope review 6B
+
+The bake seed controls field reflections, site and specimen offsets, pockets,
+slump locations, seam order and timing, starter vigour and wall colonies.
+A layout-only clearance and bidirectional merge check rejects candidates
+before path creation. After eight misses use the original anchors. Run
+`node tools/scope-check.cjs --seeds` for the more expensive CanvasKit check
+of 50 seeds in both modes, with peak and fully torn masks and all 201 steps
+forward and back. Crowd motion samples the same long noise table as the
+other layers. At 6.5 samples/s its shortest repeat exceeds 157 seconds.
+No additional draws or per-frame paths.

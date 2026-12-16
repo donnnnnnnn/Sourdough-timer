@@ -11,7 +11,7 @@ const turn = 2 * PI / N;
 
 // Art-directed jitter, including a collar of sites beyond the eyepiece.
 // Third coordinate is the extra squared radius in the power diagram.
-const sites = [
+const anchors = [
   [-16, 36, 1400], [96, 8], [235, 0], [382, -18],
   [-29, 158], [166, 124], [265, 159], [417, 158],
   [84, 229], [184, 229], [381, 263, 1300],
@@ -25,7 +25,7 @@ const sites = [
 
 // Neighbours with a clear stretch of wall between them. Last column is
 // the start of the tear on the illustrative damage/progress curve.
-const seams = [[5, 9, 0.67], [14, 17, 0.76], [21, 24, 0.815], [10, 13, 0.925]];
+const pairs = [[5, 9, 0.67], [14, 17, 0.76], [21, 24, 0.815], [10, 13, 0.925]];
 
 // Adjacent patches share a traveling strain wave. Keep both sides of
 // each tear in the same patch, so even a hairline opening stays joined.
@@ -85,7 +85,24 @@ function sample(bounds: Plane[], angle: number) {
 }
 
 export function partition(yeast: Float32Array[], grains: Float32Array[],
-  rods: { pose: Float32Array; halfLength: number }[], settings: { sizeSpread: boolean; walls: boolean }) {
+  rods: { pose: Float32Array; halfLength: number }[], settings: { sizeSpread: boolean; walls: boolean },
+  rand: () => number, variation: number) {
+  const offset = () => variation * (rand() - 0.5);
+  const sites = anchors.map(([x, y, w]) => [x + offset(), y + offset(), w ?? 0]);
+  const seams = pairs.map(row => row.slice());
+  if (variation) {
+    if (rand() < 0.5) seams[1] = [17, 20, pairs[1][2]];
+    // Swap endpoints only, retaining the four ordered onset windows.
+    for (let i = seams.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      for (let k = 0; k < 2; k++) [seams[i][k], seams[j][k]] = [seams[j][k], seams[i][k]];
+    }
+    // ±0.017 model time is under 4% of plan (art choice).
+    for (const seam of seams) seam[2] += 0.034 * (rand() - 0.5);
+  }
+  const tunnels = [variation && rand() < 0.5 ? 9 : 5,
+    variation && rand() < 0.5 ? 18 : 12, variation && rand() < 0.5 ? 24 : 21];
+  const dense = variation && rand() < 0.5 ? [4, 8, 11, 15, 19] : [8, 11, 16, 18, 19];
   const obstacles: number[][] = [];
   for (const [i, p] of yeast.entries()) {
     const [x, y, a, aspect, deg] = p, angle = deg * PI / 180;
@@ -147,8 +164,46 @@ export function partition(yeast: Float32Array[], grains: Float32Array[],
     }
     // Audit row 2. Widen the spread by holding the smallest cells back.
     const lag = settings.sizeSpread ? 0.78 * smooth((52 - mean) / 10) : 0;
-    return { x, y, angle, radii, room, lag, mate, start: seam?.[2] ?? 2 };
+    const tunnel = tunnels.includes(i);
+    const axis = (i === 5 || i === 9 ? 129 : i === 12 ? 38 : i === 18 ? 147 : 14) * PI / 180;
+    return { x, y, angle, radii, room, lag, mate, tunnel, axis, dense: dense.includes(i),
+      first: seam === seams[0], start: seam?.[2] ?? 2 };
   });
+  // The whole path sweep is expensive on device. Preflight its invariants
+  // before making any paths: positive radial clearance even at the 15 pt
+  // starting radius, and unobstructed shoulders for every reversible tear.
+  if (variation) {
+    if (cells.some(c => !c.radii.every(r => r >= 23))) return null;
+    // Check the discrete topology both ways without building 401 sets of
+    // SkPaths. CanvasKit also compares every path command offline.
+    let previous = 0;
+    for (let step = 0; step <= 400; step++) {
+      const age = min(step, 400 - step) / 200;
+      let merges = 0;
+      for (const [i, j, start] of seams) {
+        if (cells[i].mate !== j || cells[j].mate !== i) return null;
+        if (opening(age, start) > 0) merges++;
+      }
+      const change = step <= 200 ? merges - previous : previous - merges;
+      if (change < 0 || change > 1 || (step === 200 && merges !== seams.length)) return null;
+      previous = merges;
+    }
+    for (const [i, j] of seams) {
+      const a = cells[i], b = cells[j];
+      const d = hypot(a.x - b.x, a.y - b.y);
+      const mid = (d * d + seeds[i][2] - seeds[j][2]) / (2 * d);
+      const nx = cos(a.angle), ny = sin(a.angle);
+      for (const [x, y, major, minor, angle] of obstacles) {
+        const dx = x - a.x, dy = y - a.y;
+        const u = dx * nx + dy * ny - mid, v = dy * nx - dx * ny;
+        const du = max(0, Math.abs(u) - 25), dv = max(0, Math.abs(v) - (i === 5 || i === 17 ? 25 : 38));
+        if (hypot(du, dv) > major) continue;
+        const projection = (du * Math.sign(u) * cos(angle - a.angle)
+          + dv * Math.sign(v) * sin(angle - a.angle)) / max(1, hypot(du, dv));
+        if (du * du + dv * dv < minor ** 2 + (major ** 2 - minor ** 2) * projection ** 2) return null;
+      }
+    }
+  }
   const film = Skia.PathBuilder.Make();
   film.moveTo(-50, -50);
   film.lineTo(440, -50);
@@ -225,7 +280,7 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
   }
 }
 
-type Lattice = ReturnType<typeof partition>;
+type Lattice = NonNullable<ReturnType<typeof partition>>;
 
 // Keep background colonies registered through every scrub step. Bound
 // each cell by its full radial samples, plus the widest possible tear.
@@ -249,14 +304,14 @@ function clearance(field: Lattice) {
     }
     // Before t = 0.38 smaller sites are still tight. Allow full
     // expansion from the start for the three early tunnels.
-    const scale = isTunnel(i) ? 1 : 1 - 0.38 * lag;
+    const scale = field.cells[i].tunnel ? 1 : 1 - 0.38 * lag;
     for (let k = 0; k < N; k++) {
       const r = 15 + (radii[k] - 15) * room[k] * scale;
       include(r * cos(angle + k * turn), r * sin(angle + k * turn));
     }
     if (mate >= 0) {
       const other = field.cells[mate], d = hypot(x - other.x, y - other.y);
-      const mid = (d * d + (sites[i][2] ?? 0) - (sites[mate][2] ?? 0)) / (2 * d);
+      const mid = (d * d + (anchors[i][2] ?? 0) - (anchors[mate][2] ?? 0)) / (2 * d);
       const nx = cos(angle), ny = sin(angle);
       for (const side of [-1, 1]) {
         for (const offset of [0, 25]) {
@@ -290,7 +345,7 @@ function clearance(field: Lattice) {
 // individual foreground chains and the yeast remain legible. Seed once,
 // then reveal whole cohorts continuously as activity and acidity rise.
 export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32Array[],
-  dense: boolean, rand: () => number) {
+  dense: boolean, rand: () => number, bacteria: number) {
   const fits = clearance(field);
   const spacing = dense ? 6 : 9, columns = Math.ceil(390 / spacing);
   const occupied = new Uint8Array(columns * Math.ceil(844 / spacing));
@@ -307,8 +362,10 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
   }
   return (dense ? [620, 260, 235] : [134, 92, 116]).map((target, layer) => {
     const path = Skia.PathBuilder.Make();
+    // Preserve review 4's visible floors even with a sparse starter.
+    const goal = max(Math.round(target * bacteria), !dense && layer < 2 ? [127, 89][layer] : 0);
     let count = 0;
-    for (let attempt = 0; count < target && attempt < 50000; attempt++) {
+    for (let attempt = 0; count < goal && attempt < 50000; attempt++) {
       const x = 12 + 366 * rand(), y = 12 + 820 * rand();
       const slot = slotAt(x, y);
       if (occupied[slot]) continue;
@@ -383,8 +440,8 @@ function strand(path: SkPathBuilder, x: number, y: number, u: number, v: number,
   path.close();
 }
 
-function isTunnel(i: number) {
-  return i === 5 || i === 12 || i === 21;
+function opening(age: number, start: number) {
+  return smooth((age - start) / 0.03 - 1);
 }
 
 // Gas crowds the matrix into thin walls, then damaged walls can rupture
@@ -409,15 +466,13 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     // Cut-loaf licence: fool’s crumb holes mostly open in the oven
     // (TODO verify against references). Stretch three existing sites
     // along their free diagonals, then let the short axes catch up.
-    const tunnel = isTunnel(i);
-    const axis = (i === 5 ? 129 : i === 12 ? 38 : 14) * PI / 180;
+    const { tunnel, axis, dense } = lattice[i];
     const early = tunnel
       ? (i === 12 ? 0.82 : 1) * (0.77 * smooth(t / 0.14) + 0.23 * smooth(t / 0.39))
       : 0.087 * smooth(t / 0.15) + pressure * 0.105;
     const peak = pressure * (0.965 + 0.035 * spread);
     // Two islands slump first, left of the central mother and below
     // her on the right. Spread the loss across the field by 160%.
-    const dense = i === 8 || i === 11 || i === 16 || i === 18 || i === 19;
     const loss = mate < 0 ? (dense ? 0.30 : 0.025) * tired * (1 - spent)
       + spent * (0.54 + 0.21 * sin(i * 9.3)) : 0;
     const scale = (early + (peak - early) * ripe) * (1 - t * lag) * (1 - loss);
@@ -450,17 +505,17 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
       const tear = (age - start) / 0.06;
       // Stretch the first shared wall to a filament before it breaks.
-      const tension = start === seams[0][2] ? 0.92 * smooth((t - 0.56) / 0.075) : 0;
-      const pull = tension + (1 - tension) * smooth(tear * 2), open = smooth(tear * 2 - 1);
+      const tension = lattice[i].first ? 0.92 * smooth((t - 0.56) / 0.075) : 0;
+      const pull = tension + (1 - tension) * smooth(tear * 2), open = opening(age, start);
       if (pull > 0) {
         const other = lattice[mate];
         const nx = cos(angle), ny = sin(angle);
         const d = hypot(x - other.x, y - other.y);
-        const mid = (d * d + (sites[i][2] ?? 0) - (sites[mate][2] ?? 0)) / (2 * d);
+        const mid = (d * d + (anchors[i][2] ?? 0) - (anchors[mate][2] ?? 0)) / (2 * d);
         const u = x + nx * mid, v = y + ny * mid;
         // Bring the centres of the opposing edges into contact. Then pull
         // the two tips apart along the bisector, opening one shared throat.
-        const gap = open * min(31, d * 0.263);
+        const gap = open * min((i === 5 || mate === 5 || i === 20 || mate === 20) ? 18 : 31, d * 0.263);
         // Bend the shoulders out too, keeping the curve monotone all the
         // way into the throat as the two ends draw back.
         for (let sign = -1; sign <= 1; sign += 2) {

@@ -241,6 +241,12 @@ export function PerfHud() {
             onPress={() => setPerfFlags({ real: !flags.real })}
           />
           <Chip
+            label="bran"
+            value={flags.bran ? 'on' : 'off'}
+            accent={flags.bran}
+            onPress={() => setPerfFlags({ bran: !flags.bran })}
+          />
+          <Chip
             label="bake"
             value={flags.bake ? (flags.scope ? scopeBakeStatus() : 'on') : 'off'}
             accent={flags.bake}

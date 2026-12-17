@@ -24,7 +24,9 @@ bundle() { # <source root> <global name> <out file>
   local SRC=$1
   cp "$SRC/components/SkiaFermentationScene.tsx" "$OUT/.scene.bak"; cp "$SRC/components/scopeScene.ts" "$OUT/.scope.bak"
   echo 'export const __h = { buildLayout, recordScenePicture };' >> "$SRC/components/SkiaFermentationScene.tsx"
-  printf '\nexport const __parts = { drawCells, drawStarch, drawRods, drawFoam, drawCrowd, drawScopeFast, lensCount: lenses.length };\n' >> "$SRC/components/scopeScene.ts"
+  local BRAN=""
+  if grep -q 'function drawBran(' "$SRC/components/scopeScene.ts"; then BRAN='drawBran,'; fi
+  printf '\nexport const __parts = { %s drawCells, drawStarch, drawRods, drawFoam, drawCrowd, drawScopeFast, lensCount: lenses.length };\n' "$BRAN" >> "$SRC/components/scopeScene.ts"
   [ -f "$SRC/components/scopeBake.ts" ] && BAKE="export * as bake from './scopeBake';" || BAKE=""
   cat > "$SRC/components/__web.ts" <<EOT
 export { __h } from './SkiaFermentationScene';

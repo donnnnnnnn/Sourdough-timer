@@ -21,6 +21,7 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
   }
   const bundles = { before: window.SceneBefore, after: window.Scene };
   function setup(S, cfg) {
+    globalThis.__scopeDpr = cfg.dpr || 2;
     const bake = { seed: cfg.seed || 0, tempF: cfg.tempF ?? 76, riseMarks: [], foldsAt: [], ...TYPICAL, ...(cfg.dough || {}) };
     const field = S.buildScope(W, H, { ...MIX, ...(cfg.real || {}) }, bake.seed);
     const f = Math.round((cfg.plan ?? 1) * 200) / 200;
@@ -87,6 +88,7 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
       rodsSlow: c => P.drawRods(c, s, st, t, false), cells: c => P.drawCells(c, s, st, t),
       fast: c => P.drawScopeFast(c, s, st, t, 1),
     };
+    if (P.drawBran && s.bran) all['foam.bran'] = c => P.drawBran(c, s);
     if (P.drawFoamParts) for (const k of Object.keys(P.drawFoamParts)) all['foam.' + k] = c => P.drawFoamParts[k](c, s, t);
     return all;
   }
@@ -95,7 +97,14 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
       const X = setup(bundles[cfg.bundle || 'after'], cfg), dpr = cfg.dpr || 2, t = cfg.t ?? 7.3, n = cfg.n || 8;
       const res = {};
       res.empty = timePic(() => X.S.createPicture(() => {}).ref, dpr, n);
-      for (const [k, fn] of Object.entries(parts(X, t))) res[k] = timePic(() => X.S.createPicture(fn).ref, dpr, n);
+      for (const [k, fn] of Object.entries(parts(X, t))) {
+        if (!cfg.only || cfg.only === k) res[k] = timePic(() => X.S.createPicture(fn).ref, dpr, n);
+      }
+      if (cfg.only) {
+        if (!res[cfg.only]) throw new Error('Missing layer ' + cfg.only);
+        if (X.bake) res.bake = X.bake;
+        return res;
+      }
       const a = performance.now();
       for (let i = 0; i < 30; i++) { const prev = X.cache.pic; X.S.__h.recordScenePicture(X.sd, t + i / 60, X.cache).ref.delete(); if (prev && prev !== X.cache.pic) prev.ref.delete(); }
       res.recordJs = { sw: (performance.now() - a) / 30, gl: (performance.now() - a) / 30 };
@@ -134,7 +143,7 @@ window.ready = CanvasKitInit({ locateFile: f => f }).then(async CK => {
       const fake = {
         save: () => track.save(), restore: () => track.restore(),
         translate: (x, y) => track.translate(x, y), scale: (x, y) => track.scale(x, y), rotate: (d, x, y) => track.rotate(d, x, y),
-        drawColor() {}, drawPicture() {},
+        clipPath() {}, drawColor() {}, drawPicture() {},
         drawPath(path, paint) {
           const p = paint.ref.copy(), builder = path.ref;
           const snap = builder.snapshot ? builder.snapshot() : builder;

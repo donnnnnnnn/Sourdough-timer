@@ -27,8 +27,8 @@ const STILLS = [
   await p.evaluate(() => window.ready);
   const bundle = arg('bundle', 'after'), dpr = Number(arg('dpr', 2)), bake = process.argv.includes('--bake'), tuning = JSON.parse(arg('tuning', '{}'));
   if (mode === 'layers') {
-    for (const plan of STAGES) {
-      const r = await p.evaluate(cfg => window.Probe.layers(cfg), { plan, bundle, dpr, bake, tuning });
+    for (const plan of process.argv.includes('--plan') ? [Number(arg('plan', 1))] : STAGES) {
+      const r = await p.evaluate(cfg => window.Probe.layers(cfg), { plan, bundle, dpr, bake, tuning, ...JSON.parse(arg('cfg', '{}')) });
       const base = r.empty;
       console.log(`\n${Math.round(plan * 100)}% of plan (${bundle}, ${dpr}x)   software ms   webgl ms   of which Skia CPU (flush)`);
       for (const [k, v] of Object.entries(r)) {

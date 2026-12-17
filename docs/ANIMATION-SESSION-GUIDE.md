@@ -415,6 +415,51 @@ at 390 × 844, after warmup, with other tests running). These noisy
 desktop timings show no clear penalty. Check fps, worst ms, late/s,
 hitch/s and JS work on the Pixel 9 at the same pane rate.
 
+### [Scope review 10](animation-ideas/scope/claude-review-10.md)
+
+Turn on **scope** and **bran** for a whole-grain recipe. Both chips and
+**bake** default off. The browser preview enables the new coat for review.
+The [half-size sheet](animation-ideas/scope/review-10.png) and
+[2× crop](animation-ideas/scope/review-10-edge.png) come from
+`node tools/scope-check.cjs --bran`. At 50% whole grain, 28 of 50 seeds
+show one full-size fragment. At 100%, all 50 do. The old tiny flakes are
+gone even with the chip off. The recipe still affects tint, bacteria
+and gas size. Zero-grain frames matched d787998 exactly in the 2× browser
+probe at 50%, 100%, 130% and 160% of plan.
+
+`scopeBran.ts` builds a translucent, striated outer coat and a torn strip
+of granular chambers. Contrast falls towards the back of the coat.
+The same boundary excludes organisms and starch at layout time and
+flattens the facing gas contours. A fan of strands narrows at one contact.
+A difference clip keeps the moving foam off the coat. Gas fills occlude
+the fan and other fibres. All shapes are illustrative, based on the review
+and the bran consult's discussion of Noort et al. (2010) and Hemdane et al.
+(2016). No dry zone, new rupture rule or clock change. The reference
+directory contains a book index only. Book verification remains pending.
+
+The initial 11 vector draws took 9.0/9.2 ms of Skia CPU with **bake**
+off/on. The **bran** chip now owns one static RGBA mask in `scopeBake.ts`
+independent of foam baking. It uses a CPU surface at field creation,
+5.5 MiB at the probe's scale, capped at 14.1 MiB before GPU upload.
+The slow picture reuses the mask for one draw. If the surface fails,
+it falls back to the vectors. The isolated draw measured **0.1/0.1 ms**
+in Chrome at 100% of plan, excluding initial rasterisation and the foam
+clip. Run this after serving the preview, then repeat with `--bake`.
+
+```
+node tools/scope-preview/probe.cjs layers --plan 1 --cfg '{"dough":{"wholeGrain":1},"only":"foam.bran","n":40}'
+```
+
+Time-zero draws in sheet order were **249, 211, 211, 204, 215, 211, 211**.
+`--details` exercises the vector fallback, including the fan, and checks
+the entire coat for visible strands. Zero crossings in 17,805 gas cells
+or on the coat. The recipe sweep peaked at 289 draws. The 50-seed
+`--seeds` and `--wet-seeds` runs retained 1 and 1.25 pt minimum clearance.
+On Pixel 9 check the initial load and edges, then compare fps, worst ms,
+late/s and hitch/s at rest and scrolling with **bran** off/on and **bake**
+off/on at the same plan step. Browser measurements cannot establish
+device frame pacing.
+
 ### How it draws
 
 - [Claude’s second review](animation-ideas/scope/claude-review-2.md)

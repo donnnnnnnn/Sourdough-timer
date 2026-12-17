@@ -259,3 +259,31 @@ export function tendScopeBake(s: Field) {
     console.warn(String(e));
   }
 }
+
+// A stationary, multicolour stack can share one RGBA mask, unlike the
+// moving foam. Owned by the bran field (and its separate HUD switch), so
+// even with foam baking off we pay for the coat only once per bake.
+export function bakeCoat(scale: number, paint: (canvas: SkCanvas) => void): Mask | null {
+  const k = min(4, max(2, scale));
+  const x = -48, y = 300, w = ceil(384 * k), h = ceil(600 * k);
+  try {
+    const surface = Skia.Surface?.Make(w, h);
+    if (!surface) return null;
+    try {
+      const c = surface.getCanvas();
+      c.clear(new Float32Array(4));
+      c.scale(k, k);
+      c.translate(-x, -y);
+      paint(c);
+      const image = surface.makeImageSnapshot();
+      const local = Skia.Matrix([1 / k, 0, x, 0, 1 / k, y, 0, 0, 1]);
+      const shader = image.makeShaderOptions(TileMode.Clamp, TileMode.Clamp, FilterMode.Linear, MipmapMode.None, local);
+      return { image, shader, dst: Skia.XYWHRect(x, y, w / k, h / k), bytes: w * h * 4 };
+    } finally {
+      surface.dispose();
+    }
+  } catch (e) {
+    console.warn(String(e));
+    return null;
+  }
+}

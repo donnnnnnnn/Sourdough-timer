@@ -274,28 +274,16 @@ function boundaries(seeds: number[][]) {
 // Bundles of gently bowed strands. Ends overlap at thick junctions and
 // the interior fill hides any fibres overtaken by the expanding gas.
 function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fatigue: number,
-  thick: boolean, mood: ScopeMood, bran: SkPathBuilder | null) {
-  // Flake shape, scatter and fibre count are (art choice). Keep the same
-  // subset of walls as the bake advances. Split bundles around each shard.
-  // Taut bundles use the finished contours below. Still place bran here.
+  thick: boolean, mood: ScopeMood) {
+  // Taut bundles follow the finished contours below.
   const strands = mood.tension > 0 ? 0 : Math.round(7 + 3 * mood.strengthDelta + 1.5 * mood.tension);
-  if (!strands && !bran) return;
+  if (!strands) return;
   const fray = max(0, -mood.strengthDelta);
   const splay = max(0.24, min(1.35, 1 - 0.86 * mood.tension));
   for (const wall of walls) {
     const [x, y, nx, ny, lo, hi, i] = wall;
     const width = (thick ? 13 : 5) + 12 * (1 - pressure) + 5 * fatigue;
-    const flake = bran && hi - lo > 32 && (i * 0.618034) % 1 < 0.84 * mood.bran;
     const mid = (lo + hi) / 2;
-    const length = 13 + 6 * sin(i * 23);
-    if (flake) {
-      const u = x - ny * mid, v = y + nx * mid;
-      bran.moveTo(u + ny * length, v - nx * length);
-      for (const [along, across] of [[-0.4, 4], [0.65, 2], [1, -1], [0.22, -4], [-0.7, -2]]) {
-        bran.lineTo(u - ny * along * length + nx * across, v + nx * along * length + ny * across);
-      }
-      bran.close();
-    }
     for (let j = 0; j < strands; j++) {
       const phase = i * 78.3 + j * 37.17 + 0.27 * sin(j * 13 + i * 5);
       const off = width * ((2 * j - strands + 1) / (strands - 1) + 0.29 * sin(phase * 7));
@@ -305,16 +293,6 @@ function weave(path: SkPathBuilder, walls: Float32Array[], pressure: number, fat
       const b = off * 1.22 + splay * (9 + 12 * fatigue) * cos(phase * 2);
       const bow = off * 0.8 + splay * 16 * sin(i * 13) - splay * (10 + 32 * fatigue) * cos(phase * 3);
       const center = (lo + hi) * 0.5 + 16 * sin(phase * 4);
-      if (flake) {
-        const gap = length * 0.65 + 3 * sin(phase);
-        const u = x - ny * mid + nx * off * 0.35, v = y + nx * mid + ny * off * 0.35;
-        const left = (start + mid) / 2, right = (end + mid) / 2;
-        strand(path, x - ny * start + nx * a, y + nx * start + ny * a,
-          x - ny * left + nx * bow, y + nx * left + ny * bow, u + ny * gap, v - nx * gap, 1.5);
-        strand(path, u - ny * gap, v + nx * gap, x - ny * right + nx * bow, y + nx * right + ny * bow,
-          x - ny * end + nx * b, y + nx * end + ny * b, 1.5);
-        continue;
-      }
       strand(path, x - ny * start + nx * a, y + nx * start + ny * a,
         x - ny * center + nx * bow, y + nx * center + ny * bow,
         x - ny * end + nx * b, y + nx * end + ny * b, 0.72 + 1.58 * sin(phase * 8) ** 4,
@@ -388,7 +366,7 @@ function clearance(field: Lattice) {
 // individual foreground chains and the yeast remain legible. Seed once,
 // then reveal whole cohorts continuously as activity and acidity rise.
 export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32Array[],
-  dense: boolean, rand: () => number, bacteria: number) {
+  dense: boolean, rand: () => number, bacteria: number, edge?: (y: number) => number) {
   const fits = clearance(field);
   const spacing = dense ? 6 : 9, columns = Math.ceil(390 / spacing);
   const occupied = new Uint8Array(columns * Math.ceil(844 / spacing));
@@ -411,6 +389,7 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
     for (let attempt = 0; count < goal && attempt < 50000; attempt++) {
       const x = 12 + 366 * rand(), y = 12 + 820 * rand();
       const slot = slotAt(x, y);
+      if (edge && x < edge(y) + 5) continue;
       if (occupied[slot]) continue;
       const n = rand() < 0.26 ? 3 : 2;
       const angle = PI * rand(), dx = cos(angle), dy = sin(angle);
@@ -419,6 +398,7 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
       if (Math.abs(x - 195) + Math.abs(dx) * reach > 190 ||
           Math.abs(y - 422) + Math.abs(dy) * reach > 417 ||
           !fits(x, y, dx * reach, dy * reach)) continue;
+      if (edge && x < edge(y) + 5 + 1.7 * reach) continue;
       const first = slotAt(x - reach * dx, y - reach * dy);
       const last = slotAt(x + reach * dx, y + reach * dy);
       if (occupied[first] || occupied[last]) continue;
@@ -532,7 +512,7 @@ function opening(age: number, start: number) {
 // Gas crowds the matrix into thin walls, then damaged walls can rupture
 // (TODO verify against references). Only layout steps create paths.
 // All timing constants are art choices. No elapsed-time latch on a tear.
-export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }, mood: ScopeMood) {
+export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }, mood: ScopeMood, edge?: (y: number) => number) {
   const lattice = field.cells;
   const t = st.fermentation;
   const damage = st.glutenDamage * (1 - st.wallIntegrity);
@@ -596,6 +576,24 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
       p[2 * k] = x + r * cos(angle + k * turn);
       p[2 * k + 1] = y + r * sin(angle + k * turn);
     }
+    // Ease the facing shoulder back along its own radius. Leave a
+    // narrower film at the fan's waist. Never pull a wall out past its
+    // original clearance envelope or change the tear schedule.
+    if (edge && x > edge(y) + 10) {
+      for (let j = 0; j < p.length; j += 2) {
+        const dx = p[j] - x, dy = p[j + 1] - y;
+        const gap = 12 - 8 * Math.exp(-(((p[j + 1] - 650) / 42) ** 2));
+        if (p[j] > edge(p[j + 1]) + gap) continue;
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 10; k++) {
+          const f = (lo + hi) / 2;
+          if (x + f * dx < edge(y + f * dy) + gap) hi = f;
+          else lo = f;
+        }
+        p[j] = x + lo * dx;
+        p[j + 1] = y + lo * dy;
+      }
+    }
     // Soften clipped corners within the convex cell. A weighted average
     // stays on the gas side of every supporting plane.
     const rounded = new Float32Array(p.length);
@@ -607,7 +605,6 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     return rounded;
   });
 
-  const bran = mood.bran > 0 ? Skia.PathBuilder.Make() : null;
   // Follow the shifted onset through the steep damage ramp at 120%.
   // The damage allowance for weak seams uses a visual slope (art choice).
   // Fatigue, slump, gas and the model clock still use unshifted age.
@@ -619,7 +616,7 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     // S bends and bundle spread (art choice).
     const comb = mood.alignment + 0.35 * mood.settle;
     const loose = max(0, min(1.7, fatigue + 0.31 + (mood.slack - 1) - 0.31 * comb - 0.24 * mood.tension)); // (art choice)
-    weave(fibres, group.walls, pressure * ripe + 0.28 * comb, loose, settings.walls, mood, bran);
+    weave(fibres, group.walls, pressure * ripe + 0.28 * comb, loose, settings.walls, mood);
     for (const i of group.indices) {
       const { x, y, angle, mate, start } = lattice[i], p = contours[i];
       const tear = (tearAge - start) / 0.06;
@@ -711,6 +708,6 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
   const fibreAlpha = (0.50 + st.glutenStrength * 0.12) * (1 - 0.24 * fatigue) * (1 + 0.32 * mood.alignment + 0.14 * mood.settle);
   // Stroke widths and brightness response (art choice).
   return { film: field.film, groups, pressure, amplitude, rate, gloss, filmAlpha,
-    bran: bran?.detach(), tint: 0.055 * mood.bran, wallWidth: (settings.walls ? 15 : 12) * mood.wallWidth,
+    tint: 0.055 * mood.bran, wallWidth: (settings.walls ? 15 : 12) * mood.wallWidth,
     rimWidth: 1.18 * mood.wallWidth, fibreAlpha: max(0.13, min(1, fibreAlpha * (1 + 0.53 * mood.strengthDelta))) };
 }

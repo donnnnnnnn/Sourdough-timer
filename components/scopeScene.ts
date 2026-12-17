@@ -2,11 +2,13 @@
 // Biology follows ASTRA-ROUND-2-SCOPE.md. The pose, brightness and timing
 // curves below are illustrative, never inputs to the fermentation model.
 import {
-  BlendMode, PaintStyle, Skia, StrokeCap, TileMode, vec,
+  BlendMode, ClipOp, PaintStyle, Skia, StrokeCap, TileMode, vec,
   type SkCanvas, type SkShader,
 } from '@shopify/react-native-skia';
+import { PixelRatio } from 'react-native';
 import { estimatedRise } from '../lib/bulkCoach';
 import { computeDoughState, DEFAULT_INPUTS, type DoughState } from '../model/doughState';
+import { makeBran, type Bran } from './scopeBran';
 import { partition, inflate, colonies } from './scopeFoam';
 import { CROWD, GLOW, crowdMasks, drawMask, foamMasks, tendScopeBake } from './scopeBake';
 
@@ -431,18 +433,44 @@ function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: numb
     }
     return weak;
   }
+  const grainRoll = randomSource(seed);
+  const threshold = grainRoll();
+  let coat: Bran | undefined;
+  let coatedCrowd: { lattice: Layout; layers: typeof crowd } | undefined;
+  type Layout = Omit<NonNullable<typeof lattice>, 'weaken'>;
+  function withBran(amount: number, layout: Layout) {
+    if (amount <= threshold) return null;
+    coat ??= makeBran(grainRoll, PixelRatio.get() * max(w / 390, h / 844) * 1.25);
+    if (coatedCrowd?.lattice !== layout) {
+      coatedCrowd = { lattice: layout, layers: colonies(layout, poses, grains, settings.bacteria,
+        randomSource(seed), bacteria, coat.edge) };
+    }
+    return { coat, crowd: coatedCrowd.layers };
+  }
   const aspect = (h * 390) / (w * 844);
   return {
     w, h, flipX, flipY, vigour, bacteria, aspectX: min(1, aspect), aspectY: min(1, 1 / aspect),
-    forStrength, grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
+    withBran, forStrength, grains, yeast, optics, walk, chip, dust, highlights: highlights.detach(), rods, lattice,
     wave: { time: 0, phase: 0 }, settings, crowd,
   };
 }
 
-export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState, mood: ScopeMood) {
+export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState, mood: ScopeMood, showBran = true) {
   const variant = field.forStrength(mood.merges);
   const lattice = variant?.lattice ?? field.lattice;
-  const crowd = variant?.crowd ?? field.crowd;
+  const coated = showBran && mood.bran ? field.withBran(mood.bran, lattice) : null;
+  const crowd = coated?.crowd ?? variant?.crowd ?? field.crowd;
+  const bran = coated?.coat;
+  // Keep the original indices (depth, bud and motion phases) when a
+  // specimen is excluded. Include jitter and the full reach of a chain.
+  function covered(p: Float32Array, radius: number) {
+    return p[0] < bran!.edge(p[1]) + 1.65 * radius + 5;
+  }
+  const hidden = bran && {
+    grains: field.grains.map(p => covered(p, p[2])),
+    yeast: field.yeast.map(({ pose }, i) => covered(pose, pose[2] * (i < 4 ? 2.3 : 1.25))),
+    rods: field.rods.map(r => covered(r.pose, r.halfLength + 7)),
+  };
   // Seed density already lives in the colony paths (art choice).
   const limit = (x: number) => max(0.45, min(1.9, x));
   const warmth = limit(limit(field.bacteria * mood.bacteria) / field.bacteria);
@@ -458,11 +486,11 @@ export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState
     fade((st.acidity - 0.08) / 0.8) * clamp((warmth - 0.6) / 0.4),
     clamp((warmth - 1) / 0.6) * max(st.acidity, st.microbeActivity, mood.starter - 1),
   ]);
-  return { ...field, lattice, crowd, vigour, yeastCount, population, warmth,
+  return { ...field, bran, hidden, lattice, crowd, vigour, yeastCount, population, warmth,
     light: min(1.9, light), rodCount, motion: mood.motion, spacing: mood.spacing,
     aspectX: field.aspectX / mood.spacing, aspectY: field.aspectY / mood.spacing,
     combineStarch: st.fermentation >= 0.90 && st.fermentation < 0.99, // (art choice)
-    foam: inflate(lattice, st, field.settings, mood) };
+    foam: inflate(lattice, st, field.settings, mood, bran?.edge) };
 }
 export type Scope = ReturnType<typeof layoutScope>;
 
@@ -531,6 +559,13 @@ function breathe(g: Patch, amplitude: number, pulse: number, tilt: number) {
   m[3] = 0.905 + 1.75 * m[1];
 }
 
+function drawBran(c: SkCanvas, s: Scope) {
+  const b = s.bran;
+  if (!b) return;
+  if (b.mask) drawMask(c, b.mask, ink(s.optics, b.mask.shader, 1, true));
+  else b.drawLayers(c);
+}
+
 function drawFoam(c: SkCanvas, s: Scope, t: number) {
   const o = s.optics, f = s.foam;
   // Integrate the rate across layouts. Multiplying the entire elapsed
@@ -544,6 +579,11 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
   const baked = foamMasks(f);
   c.drawPath(f.film, ink(o, o.film, f.filmAlpha));
   if (f.tint) c.drawPath(f.film, ink(o, o.bran, f.tint));
+  if (s.bran) {
+    drawBran(c, s);
+    c.save();
+    c.clipPath(s.bran.body, ClipOp.Difference, false);
+  }
   for (let i = 0; i < f.groups.length; i++) {
     const g = f.groups[i];
     const sway = noise(s.walk, 83 * i + 47 + t * 0.39);
@@ -556,7 +596,6 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     else if (!baked?.fibres.length) c.drawPath(g.fibres, ink(o, o.fibre, f.fibreAlpha));
     c.restore();
   }
-  if (f.bran) c.drawPath(f.bran, ink(o, o.bran, 0.93, true)); // (art choice)
   // All fibres go underneath all cavities. Reuse the exact same motion for
   // the fill, its thin refractive rim and the travelling light on the rim.
   const pen = o.paint;
@@ -590,6 +629,7 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
     c.drawPath(g.light, ink(o, o.rim, 0.79 * shimmer));
     c.restore();
   }
+  if (s.bran) c.restore();
 }
 
 function rim(c: SkCanvas, o: Optics, shader: SkShader, alpha: number) {
@@ -600,6 +640,7 @@ function drawStarch(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const o = s.optics;
   const damage = fade((st.sugarAvail - 0.15) * 22);
   for (let i = 0; i < s.grains.length; i++) {
+    if (s.hidden?.grains[i]) continue;
     const b = s.grains[i], large = i < lenses.length;
     const soft = place(c, s, b, t, i, large ? 0.28 : 1.15), sharp = 1 - soft;
     const a = large ? 0.69 : 0.66;
@@ -639,6 +680,7 @@ function drawCells(c: SkCanvas, s: Scope, st: DoughState, t: number) {
   const o = s.optics, m = st.microbeActivity, f = st.fermentation;
   const spent = (1 - fade((st.sugarAvail - 0.15) * 4)) * (1 - m);
   for (let i = 0; i < s.yeast.length; i++) {
+    if (s.hidden?.yeast[i]) continue;
     // Brightness and plumpness share the starter and dial response (art choice).
     const a = fade(s.yeastCount - i) * min(1, (0.82 + 0.18 * m) * s.light);
     if (a < 0.01) continue;
@@ -731,6 +773,7 @@ function drawRods(c: SkCanvas, s: Scope, st: DoughState, t: number, fast: boolea
   const density = 1 + st.microbeActivity * 5 + st.acidity * 6 + late * (3 + 6 * slowdown(st));
   const brightness = min(1, 0.75 * s.warmth) * (0.42 + 0.58 * max(st.microbeActivity, st.acidity));
   for (let i = 0; i < s.rods.length; i++) {
+    if (s.hidden?.rods[i]) continue;
     if ((i % 3 === 0) !== fast) continue;
     const a = brightness * fade(density * s.rodCount - i);
     if (a < 0.01) continue;

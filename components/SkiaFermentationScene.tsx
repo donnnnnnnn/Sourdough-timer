@@ -1762,8 +1762,8 @@ export function SkiaFermentationScene({
   const field = useMemo(() => flags.scope ? buildScope(W, H, real ? {
     sizeSpread: true, bacteria: true, rodMotion: true, walls: true,
   } : undefined, recipe.seed) : null, [flags.scope, real, W, H, recipe.seed]);
-  const layout = useMemo(() => field && mood ? { scope: layoutScope(field, st, mood) } : buildLayout(st, W, H),
-    [field, st, mood, W, H]);
+  const layout = useMemo(() => field && mood ? { scope: layoutScope(field, st, mood, flags.bran) } : buildLayout(st, W, H),
+    [field, st, mood, W, H, flags.bran]);
 
   // Both renderer paths share one animation clock design (JS thread,
   // requestAnimationFrame, 60fps gate with a FRAME_MS−1 epsilon — the old

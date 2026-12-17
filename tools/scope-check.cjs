@@ -1,4 +1,4 @@
-// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --wet-seeds | --inputs | --details [--write] [--sheet]
+// node tools/scope-check.cjs [--write] [--sweep] | --seeds | --wet-seeds | --inputs | --bran | --details [--write] [--sheet]
 // Record the app's actual slow and fast pictures in CanvasKit, then replay on
 // black at 1x. Counts are primitive draws for both passes, excluding cards.
 // No emulator, Metro, app launch, or alternate copy of the drawing code.
@@ -110,6 +110,7 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
   let inverse, groups, checks = 0;
   const transforms = new Map();
   const probe = {
+    clipPath: (path, op, aa) => c.clipPath(path, op, aa),
     save: () => c.save(), restore: () => c.restore(),
     rotate: a => c.rotate(a, 0, 0), scale: (x, y) => c.scale(x, y),
     translate(x, y) {
@@ -187,8 +188,16 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
       mask.drawPath(path, paint);
     }
     paint.setStyle(C.PaintStyle.Fill);
-    worst = Math.min(worst, checkExtremes(C, scope, specimen, progress, coveragePixels(C, mask)));
-    specimen.foam.bran?.delete();
+    const bodies = coveragePixels(C, mask);
+    if (specimen.bran) {
+      mask.clear(C.TRANSPARENT);
+      mask.drawPath(specimen.bran.body, paint);
+      const coat = coveragePixels(C, mask);
+      for (let i = 3; i < bodies.length; i += 4) {
+        if (coat[i] && bodies[i]) assert.fail('specimen inside bran at ' + i / 4);
+      }
+    }
+    worst = Math.min(worst, checkExtremes(C, scope, specimen, progress, bodies));
     for (const g of groups) {
       g.cells.delete(); g.fibres.delete(); g.light.delete();
     }
@@ -213,13 +222,17 @@ function strandProbe(C, scope) {
   let worst = -1, where, tested = 0;
   function sample(s, time, label) {
     const cells = new Map(), fibres = new Set(s.foam.groups.map(g => g.fibres));
+    if (s.bran) fibres.add(s.bran.wrap);
+    let stageMatrix;
     function pass(include) {
       canvas.clear(C.BLACK);
       canvas.save();
       canvas.translate((width - W) / 2, (height - H) / 2);
       scope.stage(canvas, s, time);
+      stageMatrix = canvas.getTotalMatrix();
       cells.clear();
       scope.drawFoam({
+        clipPath: (path, op, aa) => canvas.clipPath(path, op, aa),
         save: () => canvas.save(), restore: () => canvas.restore(),
         translate: (x, y) => canvas.translate(x, y), scale: (x, y) => canvas.scale(x, y),
         rotate: a => canvas.rotate(a, 0, 0),
@@ -237,6 +250,21 @@ function strandProbe(C, scope) {
     }
     const gas = pass(false), lit = pass(true);
     assert(!Buffer.from(gas.buffer, gas.byteOffset, gas.length).equals(lit), 'empty strand pass');
+    if (s.bran) {
+      m.clear(C.BLACK);
+      m.save();
+      m.concat(stageMatrix);
+      pen.setStyle(C.PaintStyle.Fill);
+      pen.setColor(C.WHITE);
+      m.drawPath(s.bran.body, pen);
+      m.restore();
+      const body = m.readPixels(0, 0, { ...format, width, height });
+      for (let j = 0; j < body.length; j += 4) {
+        if (body[j] && (lit[j] > gas[j] || lit[j+1] > gas[j+1] || lit[j+2] > gas[j+2])) {
+          assert.fail('strand over bran at ' + j / 4 + JSON.stringify(label));
+        }
+      }
+    }
     let index = 0;
     for (const [path, matrix] of cells) {
       // Split at close verbs, keeping a merged pair as one gas cell.
@@ -301,12 +329,14 @@ async function run() {
     const recorder = new C.PictureRecorder();
     const c = recorder.beginRecording(C.LTRBRect(0, 0, W, H));
     draw({
+      clipPath: (path, op, aa) => c.clipPath(path, op, aa),
       save: () => c.save(),
       restore: () => c.restore(),
       translate: (x, y) => c.translate(x, y),
       scale: (x, y) => c.scale(x, y),
       rotate: a => c.rotate(a, 0, 0),
       drawPicture: pic => c.drawPicture(pic),
+      drawRect: (...args) => { draws++; c.drawRect(...args); },
       drawCircle: (...args) => { draws++; c.drawCircle(...args); },
       drawLine: (...args) => { draws++; c.drawLine(...args); },
       drawColor: (...args) => { draws++; c.drawColor(...args); },
@@ -340,7 +370,7 @@ async function run() {
   const deps = {
     'react-native': { Platform: { OS: 'android' }, PixelRatio: { get: () => 1 } },
     '@shopify/react-native-skia': {
-      ...C, createPicture, vec: (x, y) => [x, y],
+      ...C, ClipOp: { Difference: C.ClipOp.Difference }, createPicture, vec: (x, y) => [x, y],
       Skia: {
         Paint: () => new C.Paint(), MaskFilter: C.MaskFilter, Shader: C.Shader,
         Path: builder, PathBuilder: oneShot,
@@ -351,6 +381,7 @@ async function run() {
   const dough = load('model/doughState.ts', deps);
   deps['./scopeFoam'] = load('components/scopeFoam.ts', deps);
   deps['./scopeBake'] = load('components/scopeBake.ts', deps);
+  deps['./scopeBran'] = load('components/scopeBran.ts', deps);
   deps['../model/doughState'] = dough;
   deps['../lib/bulkCoach'] = load('lib/bulkCoach.ts', deps);
   const scope = load('components/scopeScene.ts', deps, '\nexport { breathe, stretch, drawFoam, stage };');
@@ -359,6 +390,7 @@ async function run() {
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms, sceneProgress };');
   assert.equal(flags.getPerfFlags().scope, false);
   assert.equal(flags.getPerfFlags().real, false);
+  assert.equal(flags.getPerfFlags().bran, false);
   assert.equal(flags.getPerfFlags().bake, false);
   const beautiful = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
   const realistic = { sizeSpread: true, bacteria: true, rodMotion: true, walls: true };
@@ -395,6 +427,55 @@ async function run() {
   }
 
   const live = f => scene.sceneProgress('bulk', f, true, null);
+  if (process.argv.includes('--bran')) {
+    // Render the phone's single cached draw here. The strand and recipe
+    // sweeps below exercise the costlier vector fallback and isolate its fan.
+    Object.assign(deps['@shopify/react-native-skia'].Skia, {
+      Surface: { Make: (w, h) => C.MakeSurface(w, h) },
+      Matrix: values => values, XYWHRect: C.XYWHRect, Color: C.parseColorString,
+    });
+    const base = 'docs/animation-ideas/scope/review-10';
+    const sheet = C.MakeSurface(4 * 195, 2 * 454);
+    const sc = sheet.getCanvas();
+    sc.clear(C.parseColorString('#100e10'));
+    const pen = new C.Paint();
+    pen.setColor(C.parseColorString('#ffcf94'));
+    const font = new C.Font(C.Typeface.MakeFreeTypeFaceFromData(fs.readFileSync(process.env.SCOPE_FONT || '/System/Library/Fonts/Supplemental/Arial Bold.ttf')), 13);
+    const save = (surface, name) => fs.writeFileSync(base + name + '.png', surface.makeImageSnapshot().encodeToBytes());
+    const cases = [[0,100],[50,100],[100,100],[100,50],[100,130],[100,100,1],[100,100,2]];
+    cases.forEach(([grain, plan, seed = 0], i) => {
+      const field = seed ? scope.buildScope(W,H,mixed,seed) : appField;
+      const {st,mood} = scope.scopeDough(plan / 100, {...scope.DEFAULT_BAKE, wholeGrain: grain / 100, seed});
+      const layout = {scope: scope.layoutScope(field,st,mood)};
+      draws = 0;
+      const pic = scene.recordScenePicture({st, layout, W,H,progress:st.fermentation,dim:1},0,scene.makeSlowPicCache());
+      assert.equal(!!layout.scope.bran?.mask, grain > 0);
+      assert(draws <= budget);
+      console.log(grain, plan, seed, draws);
+      const x = i%4*195, y = Math.floor(i/4)*454;
+      sc.drawText(grain+'% grain   '+plan+'% plan'+(seed?'   #'+seed:''),x+9,y+21,pen,font);
+      const full = C.MakeSurface(W, H);
+      full.getCanvas().clear(C.BLACK);
+      full.getCanvas().drawPicture(pic);
+      const frame = full.makeImageSnapshot();
+      sc.save();
+      sc.translate(x, y + 32);
+      sc.scale(0.5, 0.5);
+      sc.drawImageOptions(frame, 0, 0, C.FilterMode.Linear, C.MipmapMode.None);
+      sc.restore();
+      frame.delete();
+      full.dispose();
+      if(i===2){
+        const crop = C.MakeSurface(460,640);
+        const ctx = crop.getCanvas(); ctx.clear(C.BLACK); ctx.scale(2,2); ctx.translate(0,-480); ctx.drawPicture(pic);
+        save(crop,'-edge');
+      }
+    });
+    sc.drawText('WHOLE GRAIN',604,656,pen,font);
+    sc.drawText('Scope   /   Review 10',604,680,pen,font);
+    save(sheet,'');
+    return;
+  }
   const state = p => dough.computeDoughState(p, dough.DEFAULT_INPUTS, []);
   assert.equal(scope.scopeProgress(-1), 0);
   assert.equal(scope.scopeProgress(2), 1);
@@ -438,7 +519,7 @@ async function run() {
   const noop = () => {};
   const count = () => { draws++; };
   const counter = {
-    save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
+    clipPath: noop, save: noop, restore: noop, rotate: noop, translate: noop, scale: noop,
     drawCircle: count, drawLine: count, drawPath: count, drawColor: count,
   };
   function countScope(specimen, st, t) {
@@ -503,7 +584,8 @@ async function run() {
     ];
     previous.forEach(([key, low, high], row) => {
       [low, typical[key] ?? 76, high].forEach((value, col) => {
-        if (value === undefined) return;
+        // Review 10 replaces the whole-grain flakes.
+        if (value === undefined || (key === 'wholeGrain' && value > 0)) return;
         const image = C.MakeImageFromEncoded(render(live(row === 1 ? 0.3 : 1), 0, appField,
           { ...scope.DEFAULT_BAKE, [key]: value }).bytes);
         assert.deepEqual(old.readPixels(col * W, row * (H + 60) + 60, format), image.readPixels(0, 0, format),
@@ -572,7 +654,6 @@ async function run() {
         for (const [mode, selected] of Object.entries({ mixed: appField, beautiful: field, realistic: realField })) {
           const specimen = scope.layoutScope(selected, st, mood);
           probe.sample(specimen, percent / 10, { change, percent, mode });
-          specimen.foam.bran?.delete();
           for (const g of specimen.foam.groups) {
             g.cells.delete(); g.fibres.delete(); g.light.delete();
           }
@@ -582,19 +663,27 @@ async function run() {
     // Exercise both tension inputs together across seeded layouts and
     // different wave phases, including tears. Keep the 50-seed placement
     // and reverse-scrub suite independent of this raster test.
+    let halfCount = 0;
     for (let seed = 1; seed <= 50; seed++) {
       const candidate = scope.buildScope(W, H, [mixed, beautiful, realistic][seed % 3], seed);
-      const change = { proteinPct: 14.5, salt: 0.03, seed };
-      for (const percent of [50, 100, 130, 160]) {
-        const { st, mood } = bakeAt(percent / 100, change);
-        const specimen = scope.layoutScope(candidate, st, mood);
-        probe.sample(specimen, seed * 0.37, { change, percent });
-        for (const g of specimen.foam.groups) {
-          g.cells.delete(); g.fibres.delete(); g.light.delete();
+      const full = candidate.withBran(1, candidate.lattice);
+      assert(full);
+      if (candidate.withBran(0.5, candidate.lattice)) halfCount++;
+      for (const wholeGrain of [0, 1]) {
+        const change = { proteinPct: 14.5, salt: 0.03, seed, wholeGrain };
+        for (const percent of [50, 100, 130, 160]) {
+          const { st, mood } = bakeAt(percent / 100, change);
+          const specimen = scope.layoutScope(candidate, st, mood);
+          probe.sample(specimen, seed * 0.37, { change, percent });
+          for (const g of specimen.foam.groups) {
+            g.cells.delete(); g.fibres.delete(); g.light.delete();
+          }
         }
       }
       releaseField(candidate);
     }
+    console.log('Half grain fragments', halfCount, '/ 50');
+    assert(halfCount >= 15 && halfCount <= 35);
     probe.finish();
     let peak = 0, worst = Infinity;
     // Sweep the busiest combination every half-percent. Sample more
@@ -606,7 +695,6 @@ async function run() {
         peak = Math.max(peak, countScope(specimen, st, frame / 10));
       }
       assert(peak <= budget, 'peak ' + peak + ' at plan step ' + step);
-      specimen.foam.bran.delete();
       for (const g of specimen.foam.groups) {
         g.cells.delete(); g.fibres.delete(); g.light.delete();
       }
@@ -624,13 +712,12 @@ async function run() {
         for (const selected of [appField, field, realField]) {
           const specimen = scope.layoutScope(selected, st, mood);
           assert(specimen.vigour >= 0.45 && specimen.vigour <= 1.9);
-          assert.equal(!!specimen.foam.bran, !!change.wholeGrain);
+          assert.equal(!!specimen.bran, !!change.wholeGrain);
           const rods = specimen.crowd.reduce((sum, layer, i) =>
             sum + (specimen.population[i] > 0 ? layer.count : 0), 0);
           assert(rods >= 43 * (selected.settings.bacteria ? 15 : 5));
           for (let frame = 0; frame < 120; frame++) peak = Math.max(peak, countScope(specimen, st, frame / 2));
           assert(peak <= budget, 'peak ' + peak);
-          specimen.foam.bran?.delete();
           for (const g of specimen.foam.groups) {
             g.cells.delete(); g.fibres.delete(); g.light.delete();
           }
@@ -831,7 +918,8 @@ async function run() {
       const step = Math.min(i, 400 - i);
       const st = dough.computeDoughState(step / 200, dough.DEFAULT_INPUTS, []);
       const { mood } = scope.scopeDough(scope.scopePlan(step / 200), bake);
-      const { groups, amplitude, gloss, filmAlpha, bran } = scope.layoutScope(field, st, mood).foam;
+      const { foam, bran } = scope.layoutScope(field, st, mood);
+      const { groups, amplitude, gloss, filmAlpha } = foam;
       assert(filmAlpha >= 0.7 && filmAlpha <= 1);
       if (step === 112 && bake === scope.DEFAULT_BAKE) assert(amplitude > 0.05 && gloss === 1);
       if (step === 200) assert(amplitude < (bake === scope.DEFAULT_BAKE ? 0.04 : 0.05) && gloss < 0.8);
@@ -842,8 +930,7 @@ async function run() {
       }));
 
       if (bran) {
-        cmds.push(Buffer.from(Float32Array.from(bran.toCmds()).buffer));
-        bran.delete();
+        cmds.push(Buffer.from(Float32Array.from(bran.body.toCmds()).buffer));
       }
       for (const { x, y } of field.lattice.cells) {
         assert(groups.some(g => g.cells.contains(x, y)), 'lost site at ' + step);

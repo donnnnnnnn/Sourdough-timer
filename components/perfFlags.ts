@@ -74,6 +74,7 @@
  *   grain        Give existing amber specks depth as the cell rocks.
  *   scope        Replace both organism layers with a magnified darkfield view.
  *   real         Enable all four realism options within scope.
+ *   bran         Show the layered coat in whole-grain scope layouts.
  *   bake         Within scope: draw the gluten fibres, the background
  *                bacteria and the wide wall strokes from coverage masks
  *                cached per layout (components/scopeBake.ts) instead of
@@ -112,6 +113,7 @@ export interface PerfFlags {
   grain: boolean;
   scope: boolean;
   real: boolean;
+  bran: boolean;
   bake: boolean;
   demoProgress: number | null;
   hud: boolean;
@@ -142,6 +144,7 @@ const DEFAULTS: PerfFlags = {
   grain: false,
   scope: false,
   real: false,
+  bran: false,
   bake: false,
   demoProgress: null,
   hud: false,

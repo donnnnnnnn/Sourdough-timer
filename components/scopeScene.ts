@@ -434,18 +434,22 @@ function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: numb
     return weak;
   }
   const grainRoll = randomSource(seed);
-  const threshold = grainRoll();
+  type Layers = ReturnType<typeof crowd[number]['draw']>[];
   let coat: Bran | undefined;
-  let coatedCrowd: { lattice: Layout; layers: typeof crowd } | undefined;
-  type Layout = Omit<NonNullable<typeof lattice>, 'weaken'>;
-  function withBran(amount: number, layout: Layout) {
-    if (amount <= threshold) return null;
-    coat ??= makeBran(grainRoll, PixelRatio.get() * max(w / 390, h / 844) * 1.25);
-    if (coatedCrowd?.lattice !== layout) {
-      coatedCrowd = { lattice: layout, layers: colonies(layout, poses, grains, settings.bacteria,
-        randomSource(seed), bacteria, coat.edge) };
+  let coatedCrowd: { source: typeof crowd; amount: number; spacing: number; layers: Layers } | undefined;
+  function withBran(amount: number, source: typeof crowd, spacing: number) {
+    if (amount <= 0.08) return null;
+    const sheet = coat ??= makeBran(grainRoll, PixelRatio.get() * max(w / 390, h / 844) * 1.25);
+    // A triangular corner gains area quadratically with travel. Anchor it
+    // to the viewport even when wet dough zooms the stage about its centre.
+    const inset = 1 - 1 / spacing;
+    const dx = 195 * inset;
+    const dy = 474 * (1 - ((amount - 0.08) / 0.92) ** 0.42) - 422 * inset;
+    const edge = (y: number) => dx + sheet.edge(y - dy);
+    if (coatedCrowd?.source !== source || coatedCrowd.amount !== amount || coatedCrowd.spacing !== spacing) {
+      coatedCrowd = { source, amount, spacing, layers: source.map(layer => layer.draw(edge)) };
     }
-    return { coat, crowd: coatedCrowd.layers };
+    return { coat: { ...sheet, dx, dy, edge }, crowd: coatedCrowd.layers };
   }
   const aspect = (h * 390) / (w * 844);
   return {
@@ -458,8 +462,9 @@ function buildCandidate(w: number, h: number, settings: ScopeRealism, seed: numb
 export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState, mood: ScopeMood, showBran = true) {
   const variant = field.forStrength(mood.merges);
   const lattice = variant?.lattice ?? field.lattice;
-  const coated = showBran && mood.bran ? field.withBran(mood.bran, lattice) : null;
-  const crowd = coated?.crowd ?? variant?.crowd ?? field.crowd;
+  const source = variant?.crowd ?? field.crowd;
+  const coated = showBran && mood.bran ? field.withBran(mood.bran, source, mood.spacing) : null;
+  const crowd = coated?.crowd ?? source;
   const bran = coated?.coat;
   // Keep the original indices (depth, bud and motion phases) when a
   // specimen is excluded. Include jitter and the full reach of a chain.
@@ -490,7 +495,7 @@ export function layoutScope(field: ReturnType<typeof buildScope>, st: DoughState
     light: min(1.9, light), rodCount, motion: mood.motion, spacing: mood.spacing,
     aspectX: field.aspectX / mood.spacing, aspectY: field.aspectY / mood.spacing,
     combineStarch: st.fermentation >= 0.90 && st.fermentation < 0.99, // (art choice)
-    foam: inflate(lattice, st, field.settings, mood, bran?.edge) };
+    foam: inflate(lattice, st, field.settings, mood, bran) };
 }
 export type Scope = ReturnType<typeof layoutScope>;
 
@@ -562,8 +567,11 @@ function breathe(g: Patch, amplitude: number, pulse: number, tilt: number) {
 function drawBran(c: SkCanvas, s: Scope) {
   const b = s.bran;
   if (!b) return;
+  c.save();
+  c.translate(b.dx, b.dy);
   if (b.mask) drawMask(c, b.mask, ink(s.optics, b.mask.shader, 1, true));
-  else b.drawLayers(c);
+  else b.drawLayers(c, 422 + 440 / s.spacing - b.dy);
+  c.restore();
 }
 
 function drawFoam(c: SkCanvas, s: Scope, t: number) {
@@ -582,7 +590,9 @@ function drawFoam(c: SkCanvas, s: Scope, t: number) {
   if (s.bran) {
     drawBran(c, s);
     c.save();
+    c.translate(s.bran.dx, s.bran.dy);
     c.clipPath(s.bran.body, ClipOp.Difference, false);
+    c.translate(-s.bran.dx, -s.bran.dy);
   }
   for (let i = 0; i < f.groups.length; i++) {
     const g = f.groups[i];

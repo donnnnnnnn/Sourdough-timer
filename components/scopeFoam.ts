@@ -366,7 +366,7 @@ function clearance(field: Lattice) {
 // individual foreground chains and the yeast remain legible. Seed once,
 // then reveal whole cohorts continuously as activity and acidity rise.
 export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32Array[],
-  dense: boolean, rand: () => number, bacteria: number, edge?: (y: number) => number) {
+  dense: boolean, rand: () => number, bacteria: number) {
   const fits = clearance(field);
   const spacing = dense ? 6 : 9, columns = Math.ceil(390 / spacing);
   const occupied = new Uint8Array(columns * Math.ceil(844 / spacing));
@@ -381,15 +381,14 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
     const [x, y, r, , deg] = yeast[i], a = deg * PI / 180;
     gold.push([x + 1.5 * r * cos(a), y + 1.5 * r * sin(a), 0.66 * r]);
   }
-  return (dense ? [620, 260, 235, 669] : [134, 92, 116, 205]).map((target, layer) => {
-    const path = Skia.PathBuilder.Make();
-    // Preserve review 4's visible floors even with a sparse starter.
-    const goal = max(Math.round(target * bacteria), !dense && layer < 2 ? [127, 89][layer] : 0);
+  // Keep the accepted chains stable as the coat slides. Fill vacancies
+  // from a deterministic reserve sampled after all four original layers.
+  function sample(layer: number, goal: number) {
+    const chains: number[][] = [];
     let count = 0;
     for (let attempt = 0; count < goal && attempt < 50000; attempt++) {
       const x = 12 + 366 * rand(), y = 12 + 820 * rand();
       const slot = slotAt(x, y);
-      if (edge && x < edge(y) + 5) continue;
       if (occupied[slot]) continue;
       const n = rand() < 0.26 ? 3 : 2;
       const angle = PI * rand(), dx = cos(angle), dy = sin(angle);
@@ -398,7 +397,6 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
       if (Math.abs(x - 195) + Math.abs(dx) * reach > 190 ||
           Math.abs(y - 422) + Math.abs(dy) * reach > 417 ||
           !fits(x, y, dx * reach, dy * reach)) continue;
-      if (edge && x < edge(y) + 5 + 1.7 * reach) continue;
       const first = slotAt(x - reach * dx, y - reach * dy);
       const last = slotAt(x + reach * dx, y + reach * dy);
       if (occupied[first] || occupied[last]) continue;
@@ -411,14 +409,40 @@ export function colonies(field: Lattice, yeast: Float32Array[], grains: Float32A
       if (attempt < 5000 && grains.some(p => p[2] > 25 &&
         (x - p[0]) ** 2 + (y - p[1]) ** 2 < (p[2] * 0.94) ** 2) && rand() < 0.88) continue;
       occupied[first] = occupied[slot] = occupied[last] = 1;
+      const chain = [x, y, reach];
       for (let j = 0; j < n; j++) {
         const a = pitch * j - reach, b = a + pitch - 6, flex = rand() - 0.5;
-        path.moveTo(x + a * dx - flex * dy, y + a * dy + flex * dx);
-        path.lineTo(x + b * dx + flex * dy, y + b * dy - flex * dx);
+        chain.push(x + a * dx - flex * dy, y + a * dy + flex * dx,
+          x + b * dx + flex * dy, y + b * dy - flex * dx);
       }
+      chains.push(chain);
       count += n;
     }
-    return { path: path.detach(), count, width: (layer === 1 ? 4.4 : 3.6) - (dense ? 0.55 : 0) };
+    return chains;
+  }
+  return (dense ? [620, 260, 235, 669] : [134, 92, 116, 205]).map((target, layer) => {
+    const goal = max(Math.round(target * bacteria), !dense && layer < 2 ? [127, 89][layer] : 0);
+    const chains = sample(layer, goal);
+    let extended = false;
+    function draw(edge?: (y: number) => number) {
+      if (edge && !extended) {
+        chains.push(...sample(layer, goal * 0.55));
+        extended = true;
+      }
+      const path = Skia.PathBuilder.Make();
+      let count = 0;
+      for (const chain of chains) {
+        if (edge && chain[0] < edge(chain[1]) + 5 + 1.7 * chain[2]) continue;
+        for (let i = 3; i < chain.length; i += 4) {
+          path.moveTo(chain[i], chain[i + 1]);
+          path.lineTo(chain[i + 2], chain[i + 3]);
+          count++;
+        }
+        if (count >= goal) break;
+      }
+      return { path: path.detach(), count, width: (layer === 1 ? 4.4 : 3.6) - (dense ? 0.55 : 0) };
+    }
+    return { ...draw(), draw };
   });
 }
 
@@ -512,7 +536,7 @@ function opening(age: number, start: number) {
 // Gas crowds the matrix into thin walls, then damaged walls can rupture
 // (TODO verify against references). Only layout steps create paths.
 // All timing constants are art choices. No elapsed-time latch on a tear.
-export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }, mood: ScopeMood, edge?: (y: number) => number) {
+export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: boolean; walls: boolean }, mood: ScopeMood, bran?: { edge: (y: number) => number; dy: number }) {
   const lattice = field.cells;
   const t = st.fermentation;
   const damage = st.glutenDamage * (1 - st.wallIntegrity);
@@ -579,10 +603,11 @@ export function inflate(field: Lattice, st: DoughState, settings: { sizeSpread: 
     // Ease the facing shoulder back along its own radius. Leave a
     // narrower film at the fan's waist. Never pull a wall out past its
     // original clearance envelope or change the tear schedule.
-    if (edge && x > edge(y) + 10) {
+    if (bran && x > bran.edge(y) + 12) {
+      const edge = bran.edge;
       for (let j = 0; j < p.length; j += 2) {
         const dx = p[j] - x, dy = p[j + 1] - y;
-        const gap = 12 - 8 * Math.exp(-(((p[j + 1] - 650) / 42) ** 2));
+        const gap = 12 - 8 * Math.exp(-(((p[j + 1] - bran.dy - 650) / 42) ** 2));
         if (p[j] > edge(p[j + 1]) + gap) continue;
         let lo = 0, hi = 1;
         for (let k = 0; k < 10; k++) {

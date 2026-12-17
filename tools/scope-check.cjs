@@ -191,7 +191,10 @@ function checkPlacement(C, scope, field, dough, seeded = false, bake = scope.DEF
     const bodies = coveragePixels(C, mask);
     if (specimen.bran) {
       mask.clear(C.TRANSPARENT);
+      mask.save();
+      mask.translate(specimen.bran.dx, specimen.bran.dy);
       mask.drawPath(specimen.bran.body, paint);
+      mask.restore();
       const coat = coveragePixels(C, mask);
       for (let i = 3; i < bodies.length; i += 4) {
         if (coat[i] && bodies[i]) assert.fail('specimen inside bran at ' + i / 4);
@@ -254,6 +257,7 @@ function strandProbe(C, scope) {
       m.clear(C.BLACK);
       m.save();
       m.concat(stageMatrix);
+      m.translate(s.bran.dx, s.bran.dy);
       pen.setStyle(C.PaintStyle.Fill);
       pen.setColor(C.WHITE);
       m.drawPath(s.bran.body, pen);
@@ -435,14 +439,18 @@ async function run() {
       Matrix: values => values, XYWHRect: C.XYWHRect, Color: C.parseColorString,
     });
     const base = 'docs/animation-ideas/scope/review-10';
-    const sheet = C.MakeSurface(4 * 195, 2 * 454);
+    const sheet = C.MakeSurface(4 * 195, 3 * 454);
     const sc = sheet.getCanvas();
     sc.clear(C.parseColorString('#100e10'));
     const pen = new C.Paint();
     pen.setColor(C.parseColorString('#ffcf94'));
     const font = new C.Font(C.Typeface.MakeFreeTypeFaceFromData(fs.readFileSync(process.env.SCOPE_FONT || '/System/Library/Fonts/Supplemental/Arial Bold.ttf')), 13);
     const save = (surface, name) => fs.writeFileSync(base + name + '.png', surface.makeImageSnapshot().encodeToBytes());
-    const cases = [[0,100],[50,100],[100,100],[100,50],[100,130],[100,100,1],[100,100,2]];
+    const cases = [
+      [0, 100], [10, 100], [20, 100], [30, 100],
+      [40, 100], [50, 100], [75, 100], [100, 100],
+      [100, 50], [100, 130], [100, 100, 1], [100, 100, 2],
+    ];
     cases.forEach(([grain, plan, seed = 0], i) => {
       const field = seed ? scope.buildScope(W,H,mixed,seed) : appField;
       const {st,mood} = scope.scopeDough(plan / 100, {...scope.DEFAULT_BAKE, wholeGrain: grain / 100, seed});
@@ -465,14 +473,12 @@ async function run() {
       sc.restore();
       frame.delete();
       full.dispose();
-      if(i===2){
+      if (i === 7) {
         const crop = C.MakeSurface(460,640);
-        const ctx = crop.getCanvas(); ctx.clear(C.BLACK); ctx.scale(2,2); ctx.translate(0,-480); ctx.drawPicture(pic);
+        const ctx = crop.getCanvas(); ctx.clear(C.BLACK); ctx.scale(2,2); ctx.translate(-60, -520); ctx.drawPicture(pic);
         save(crop,'-edge');
       }
     });
-    sc.drawText('WHOLE GRAIN',604,656,pen,font);
-    sc.drawText('Scope   /   Review 10',604,680,pen,font);
     save(sheet,'');
     return;
   }
@@ -642,7 +648,7 @@ async function run() {
       { hydration: 1, proteinPct: 9, wholeGrain: 1, inoculation: 0.5, salt: 0.01, tempF: 88 },
       { hydration: 0.55, proteinPct: 15, wholeGrain: 1, inoculation: 0.05, salt: 0.03, tempF: 64 },
       { proteinPct: 9 }, { proteinPct: 14.5 },
-      { wholeGrain: 1 }, { inoculation: 0.05 }, { inoculation: 0.4 }, { salt: 0.01 }, { salt: 0.03 },
+      { wholeGrain: 0.1 }, { wholeGrain: 0.5 }, { wholeGrain: 1 }, { inoculation: 0.05 }, { inoculation: 0.4 }, { salt: 0.01 }, { salt: 0.03 },
       { hydration: 0.95, proteinPct: 9, wholeGrain: 1, inoculation: 0.4, salt: 0.01 },
       { hydration: 0.6, proteinPct: 14.5, wholeGrain: 1, inoculation: 0.05, salt: 0.03 },
       { hydration: 0.95, proteinPct: 9, inoculation: 0.4, salt: 0.01 },
@@ -663,13 +669,24 @@ async function run() {
     // Exercise both tension inputs together across seeded layouts and
     // different wave phases, including tears. Keep the 50-seed placement
     // and reverse-scrub suite independent of this raster test.
-    let halfCount = 0;
     for (let seed = 1; seed <= 50; seed++) {
       const candidate = scope.buildScope(W, H, [mixed, beautiful, realistic][seed % 3], seed);
-      const full = candidate.withBran(1, candidate.lattice);
-      assert(full);
-      if (candidate.withBran(0.5, candidate.lattice)) halfCount++;
-      for (const wholeGrain of [0, 1]) {
+      for (const spacing of [1, 1.4]) {
+        assert.equal(candidate.withBran(0.079, candidate.crowd, spacing), null);
+        let previous;
+        for (const amount of [0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1]) {
+          const { coat } = candidate.withBran(amount, candidate.crowd, spacing);
+          const bottom = 422 + 422 / spacing;
+          assert(coat.edge(bottom) - coat.dx > 15, 'corner outside field');
+          if (previous) {
+            assert.equal(coat.body, previous.body);
+            assert(coat.dy < previous.dy);
+            assert(coat.edge(bottom) > previous.edge(bottom));
+          }
+          previous = coat;
+        }
+      }
+      for (const wholeGrain of [0, 0.1, 0.5, 1]) {
         const change = { proteinPct: 14.5, salt: 0.03, seed, wholeGrain };
         for (const percent of [50, 100, 130, 160]) {
           const { st, mood } = bakeAt(percent / 100, change);
@@ -682,21 +699,22 @@ async function run() {
       }
       releaseField(candidate);
     }
-    console.log('Half grain fragments', halfCount, '/ 50');
-    assert(halfCount >= 15 && halfCount <= 35);
+    console.log('Continuous bran entry in 50 seeds, normal and wet');
     probe.finish();
     let peak = 0, worst = Infinity;
     // Sweep the busiest combination every half-percent. Sample more
     // densely during the overlap of fading buds and late chains.
-    for (let step = 0; step <= 320; step++) {
-      const { st, mood } = bakeAt(step / 200, { wholeGrain: 1, inoculation: 0.5, salt: 0.01, tempF: 81 });
-      const specimen = scope.layoutScope(appField, st, mood);
-      for (let frame = 0; frame < 600; frame += step < 290 ? 5 : 1) {
-        peak = Math.max(peak, countScope(specimen, st, frame / 10));
-      }
-      assert(peak <= budget, 'peak ' + peak + ' at plan step ' + step);
-      for (const g of specimen.foam.groups) {
-        g.cells.delete(); g.fibres.delete(); g.light.delete();
+    for (const wholeGrain of [0.1, 1]) {
+      for (let step = 0; step <= 320; step++) {
+        const { st, mood } = bakeAt(step / 200, { wholeGrain, inoculation: 0.5, salt: 0.01, tempF: 81 });
+        const specimen = scope.layoutScope(appField, st, mood);
+        for (let frame = 0; frame < 600; frame += step < 290 ? 5 : 1) {
+          peak = Math.max(peak, countScope(specimen, st, frame / 10));
+        }
+        assert(peak <= budget, 'peak ' + peak + ' at plan step ' + step);
+        for (const g of specimen.foam.groups) {
+          g.cells.delete(); g.fibres.delete(); g.light.delete();
+        }
       }
     }
     for (const change of extremes) {

@@ -421,14 +421,22 @@ Turn on **scope** and **bran** for a whole-grain recipe. Both chips and
 **bake** default off. The browser preview enables the new coat for review.
 The [half-size sheet](animation-ideas/scope/review-10.png) and
 [2× crop](animation-ideas/scope/review-10-edge.png) come from
-`node tools/scope-check.cjs --bran`. At 50% whole grain, 28 of 50 seeds
-show one full-size fragment. At 100%, all 50 do. The old tiny flakes are
+`node tools/scope-check.cjs --bran`. The coat stays out of view through
+8% whole grain. At 10% every bake shows the corner. The intact grain
+leads, then the torn strip enters around 50%. By 75% the flake spans
+several gas cells. All 50 seeds keep the same geometry at each setting
+in both normal and zoomed wet fields. The old tiny flakes are
 gone even with the chip off. The recipe still affects tint, bacteria
 and gas size. Zero-grain frames matched d787998 exactly in the 2× browser
 probe at 50%, 100%, 130% and 160% of plan.
 
 `scopeBran.ts` builds a translucent, striated outer coat and a torn strip
 of granular chambers. Contrast falls towards the back of the coat.
+The seed sets the entry corner, slope and contours. A layout translation
+reveals more of the same cached image. A power curve compensates for
+the roughly triangular visible area. The stage zoom is accounted for
+at layout time. The colony paths reuse seeded chain positions and
+replace covered chains from a reserve, keeping distant colonies still.
 The same boundary excludes organisms and starch at layout time and
 flattens the facing gas contours. A fan of strands narrows at one contact.
 A difference clip keeps the moving foam off the coat. Gas fills occlude
@@ -450,10 +458,11 @@ clip. Run this after serving the preview, then repeat with `--bake`.
 node tools/scope-preview/probe.cjs layers --plan 1 --cfg '{"dough":{"wholeGrain":1},"only":"foam.bran","n":40}'
 ```
 
-Time-zero draws in sheet order were **249, 211, 211, 204, 215, 211, 211**.
+Time-zero draws in sheet order were **249, 250, 239, 233**,
+**226, 220, 211, 211**, then **204, 215, 198, 211**.
 `--details` exercises the vector fallback, including the fan, and checks
-the entire coat for visible strands. Zero crossings in 17,805 gas cells
-or on the coat. The recipe sweep peaked at 289 draws. The 50-seed
+the entire coat for visible strands. Zero crossings in 29,247 gas cells
+or on the coat. The recipe sweep peaked at 295 draws. The 50-seed
 `--seeds` and `--wet-seeds` runs retained 1 and 1.25 pt minimum clearance.
 On Pixel 9 check the initial load and edges, then compare fps, worst ms,
 late/s and hitch/s at rest and scrolling with **bran** off/on and **bake**

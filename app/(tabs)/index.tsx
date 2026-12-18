@@ -25,6 +25,7 @@ import { AUTOLYSE_COPY } from '@/components/FermentationScene';
 // scene inside a boundary that falls back to the pure-JS FermentationScene
 // (see components/SkiaErrorBoundary.tsx and docs/SKIA-HANDOFF.md).
 import { SafeSkiaFermentationScene } from '@/components/SkiaErrorBoundary';
+import { GetTheAppSheet, type AppOnlyFeature } from '@/components/GetTheAppSheet';
 import { GlassStageProvider, GlassCard } from '@/components/GlassCard';
 import { setScrollY, setContentTop, setScrollAnim } from '@/components/glassStage';
 import { PerfHud } from '@/components/PerfHud';
@@ -402,6 +403,15 @@ export default function HomeScreen() {
   const [now, setNow] = useState(Date.now());
   const [lateFoldConfirm, setLateFoldConfirm] = useState<{ lateMinutes: number } | null>(null);
   const [endConfirm, setEndConfirm] = useState(false);
+  // Web preview only: the app-only feature the visitor just reached for, and
+  // what to do if they choose to carry on in the browser anyway.
+  const [appGate, setAppGate] = useState<{ feature: AppOnlyFeature; proceed: () => void } | null>(null);
+
+  /** On web, alarms can't be trusted — explain and offer the app first. Native runs `proceed` straight away. */
+  function requireApp(feature: AppOnlyFeature, proceed: () => void) {
+    if (Platform.OS === 'web') setAppGate({ feature, proceed });
+    else proceed();
+  }
 
   // Frosted-glass stage: the scroll content container node (glass cards measure
   // their position against it) and a tick that asks all cards to re-measure
@@ -642,6 +652,10 @@ export default function HomeScreen() {
   }
 
   function handleStartAutolyse(minutes: number) {
+    requireApp('autolyse', () => startAutolyseNow(minutes));
+  }
+
+  function startAutolyseNow(minutes: number) {
     scheduleAutolyseAlert(minutes * 60);
     startAutolyse(minutes);
     setNow(Date.now());
@@ -654,6 +668,10 @@ export default function HomeScreen() {
   }
 
   function handleStart() {
+    requireApp('bulk', startBulkNow);
+  }
+
+  function startBulkNow() {
     thump(Haptics.ImpactFeedbackStyle.Heavy);
     if (Platform.OS !== 'web' && autolyseNotificationId.current) {
       Notifications.cancelScheduledNotificationAsync(autolyseNotificationId.current).catch(() => {});
@@ -1200,6 +1218,16 @@ export default function HomeScreen() {
           />
         </View>
       </Sheet>
+
+      <GetTheAppSheet
+        feature={appGate?.feature ?? null}
+        onClose={() => setAppGate(null)}
+        onPreview={() => {
+          const proceed = appGate?.proceed;
+          setAppGate(null);
+          proceed?.();
+        }}
+      />
 
       <Sheet visible={endConfirm} onClose={() => setEndConfirm(false)} title="Ready to shape?">
         <AppText role="body" color={C.textMuted} style={{ marginBottom: 18 }}>

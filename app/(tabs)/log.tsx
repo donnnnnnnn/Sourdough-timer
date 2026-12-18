@@ -21,6 +21,7 @@ import { FoldHud } from '@/components/ui/FoldHud';
 import { Gauge } from '@/components/ui/Gauge';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { ScanOverlay } from '@/components/ui/ScanOverlay';
+import { GetTheAppSheet } from '@/components/GetTheAppSheet';
 import { Sheet } from '@/components/ui/Sheet';
 import { Squish } from '@/components/ui/Squish';
 
@@ -254,6 +255,9 @@ export default function ShelfScreen() {
   const [scanError, setScanError] = useState(false);
   const [detailLog, setDetailLog] = useState<BakeLog | null>(null);
   const [sharing, setSharing] = useState(false);
+  // Web preview: the crumb model isn't in the browser build, so the scan
+  // button first explains that and offers the app.
+  const [scanGate, setScanGate] = useState(false);
   const shareCardRef = useRef<View>(null);
 
   const userAvg = avgBulk(bakeLogs);
@@ -760,69 +764,80 @@ export default function ShelfScreen() {
 
   // ── Quick log ─────────────────────────────────────────────────────────────
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={pageTop}>
-      <BackLink onPress={resetToSessions} />
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={pageTop}>
+        <BackLink onPress={resetToSessions} />
 
-      {activeSession && (
-        <Card padding={16} radius={18} style={{ marginBottom: 22 }}>
-          <AppText role="label" style={{ marginBottom: 4 }}>
-            Logging this bake
-          </AppText>
-          <AppText role="emphasis">
-            {formatMinutes(activeSession.bulkDurationMinutes)} bulk · {activeSession.foldCount} fold
-            {activeSession.foldCount !== 1 ? 's' : ''}
-            {activeSession.doughTempF ? ` · ${formatTemp(activeSession.doughTempF, tempUnit)}` : ''}
-          </AppText>
-          <AppText role="caption" style={{ marginTop: 2 }}>
-            {formatDate(activeSession.timestamp)}
-          </AppText>
-        </Card>
-      )}
+        {activeSession && (
+          <Card padding={16} radius={18} style={{ marginBottom: 22 }}>
+            <AppText role="label" style={{ marginBottom: 4 }}>
+              Logging this bake
+            </AppText>
+            <AppText role="emphasis">
+              {formatMinutes(activeSession.bulkDurationMinutes)} bulk · {activeSession.foldCount} fold
+              {activeSession.foldCount !== 1 ? 's' : ''}
+              {activeSession.doughTempF ? ` · ${formatTemp(activeSession.doughTempF, tempUnit)}` : ''}
+            </AppText>
+            <AppText role="caption" style={{ marginTop: 2 }}>
+              {formatDate(activeSession.timestamp)}
+            </AppText>
+          </Card>
+        )}
 
-      <AppText role="display">How'd it turn out?</AppText>
-      <AppText role="body" color={C.textMuted} style={{ marginTop: 4, marginBottom: 24 }}>
-        Quick log by eye, or scan the crumb for a reading.
-      </AppText>
+        <AppText role="display">How'd it turn out?</AppText>
+        <AppText role="body" color={C.textMuted} style={{ marginTop: 4, marginBottom: 24 }}>
+          Quick log by eye, or scan the crumb for a reading.
+        </AppText>
 
-      <View style={{ gap: 12, marginBottom: 14 }}>
-        {QUICK_OPTIONS.map(({ diagnosis, label, sub }) => {
-          const v = VERDICT[diagnosis];
-          return (
-            <Squish key={diagnosis} onPress={() => handleQuickLog(diagnosis)} accessibilityLabel={`${label}: ${sub}`}>
-              <Card padding={18} radius={20}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-                  <View
-                    style={{
-                      width: 46,
-                      height: 46,
-                      borderRadius: 16,
-                      backgroundColor: v.soft,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}>
-                    <Icon name={v.icon} size={24} color={v.color} />
+        <View style={{ gap: 12, marginBottom: 14 }}>
+          {QUICK_OPTIONS.map(({ diagnosis, label, sub }) => {
+            const v = VERDICT[diagnosis];
+            return (
+              <Squish key={diagnosis} onPress={() => handleQuickLog(diagnosis)} accessibilityLabel={`${label}: ${sub}`}>
+                <Card padding={18} radius={20}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+                    <View
+                      style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: 16,
+                        backgroundColor: v.soft,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}>
+                      <Icon name={v.icon} size={24} color={v.color} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <AppText role="emphasis">{label}</AppText>
+                      <AppText role="caption" style={{ marginTop: 2 }}>
+                        {sub}
+                      </AppText>
+                    </View>
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <AppText role="emphasis">{label}</AppText>
-                    <AppText role="caption" style={{ marginTop: 2 }}>
-                      {sub}
-                    </AppText>
-                  </View>
-                </View>
-              </Card>
-            </Squish>
-          );
-        })}
-      </View>
+                </Card>
+              </Squish>
+            );
+          })}
+        </View>
 
-      <DoughButton
-        label="Not sure? Scan the crumb"
-        icon="camera"
-        onPress={() => setStep('photo')}
-        variant="soft"
-        size="md"
-        accessibilityHint="Takes a crumb photo and reads it on this device"
+        <DoughButton
+          label="Not sure? Scan the crumb"
+          icon="camera"
+          onPress={() => (Platform.OS === 'web' ? setScanGate(true) : setStep('photo'))}
+          variant="soft"
+          size="md"
+          accessibilityHint="Takes a crumb photo and reads it on this device"
+        />
+      </ScrollView>
+
+      <GetTheAppSheet
+        feature={scanGate ? 'scan' : null}
+        onClose={() => setScanGate(false)}
+        onPreview={() => {
+          setScanGate(false);
+          setStep('photo');
+        }}
       />
-    </ScrollView>
+    </View>
   );
 }

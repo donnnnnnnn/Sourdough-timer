@@ -144,8 +144,12 @@ const DEFAULTS: PerfFlags = {
   grain: false,
   scope: false,
   real: false,
-  bran: false,
-  bake: false,
+  // Both on since Dec 2026: Donn accepted bake's slight fibre softening
+  // (docs/animation-ideas/scope/perf-pass-fable.md) and asked for the bran
+  // coat. They only act inside scope, which stays off by default. If bake
+  // fails on a device it switches itself off and the HUD chip says so.
+  bran: true,
+  bake: true,
   demoProgress: null,
   hud: false,
 };

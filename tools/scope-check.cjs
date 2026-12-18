@@ -394,8 +394,8 @@ async function run() {
     '\nexport { buildLayout, makeSlowPicCache, recordScenePicture, drawSlowOrganisms, drawFastOrganisms, sceneProgress };');
   assert.equal(flags.getPerfFlags().scope, false);
   assert.equal(flags.getPerfFlags().real, false);
-  assert.equal(flags.getPerfFlags().bran, false);
-  assert.equal(flags.getPerfFlags().bake, false);
+  assert.equal(flags.getPerfFlags().bran, true);
+  assert.equal(flags.getPerfFlags().bake, true);
   const beautiful = { sizeSpread: false, bacteria: false, rodMotion: false, walls: false };
   const realistic = { sizeSpread: true, bacteria: true, rodMotion: true, walls: true };
   const mixed = { ...beautiful, sizeSpread: true, bacteria: true };
